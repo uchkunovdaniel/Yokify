@@ -1,5 +1,12 @@
 import type { Fn, Status } from '#lib/types.js';
 
+export type Row = Pick<
+	Fn,
+	'name' | 'status' | 'image' | 'address' | 'requests24h' | 'lastDeploy'
+> & {
+	id: string;
+};
+
 export interface Container {
 	Id: string;
 	Names: string[] | null;
@@ -8,9 +15,6 @@ export interface Container {
 	Created: string; // ISO date
 	Ports: { host_ip: string; container_port: number; host_port: number; protocol: string }[] | null;
 }
-
-// What one row of the Functions table shows.
-export type Row = Pick<Fn, 'name' | 'status' | 'image' | 'address' | 'requests24h' | 'lastDeploy'>;
 
 function toStatus(state: string): Status {
 	if (state === 'running') return 'Running';
@@ -34,6 +38,7 @@ export function toRow(c: Container): Row {
 		image: c.Image,
 		address: c.State === 'running' && port ? `localhost:${port.host_port}` : null,
 		requests24h: null,
-		lastDeploy: ago(c.Created)
+		lastDeploy: ago(c.Created),
+		id: c.Id
 	};
 }
