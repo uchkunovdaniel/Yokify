@@ -17,7 +17,9 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import LogView from '#lib/components/log-view.svelte';
 	import { type Deployment, type LogLine } from '#lib/types.js';
-	import { invalidate } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
+	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
+
 	import { api } from '#lib/api.js';
 
 	let { data } = $props();
@@ -36,6 +38,21 @@
 			toast.error((e as Error).message);
 		} finally {
 			busy = false;
+		}
+	}
+
+	let removing = $state(false);
+
+	async function remove() {
+		if (!fn) return;
+		removing = true;
+		try {
+			await api(fetch, `/containers/${fn.id}`, { method: 'DELETE' });
+			toast(`Removed ${fn.name}`);
+			await goto('/');
+		} catch (e) {
+			toast.error((e as Error).message);
+			removing = false;
 		}
 	}
 
@@ -182,6 +199,37 @@
 						</Select.Root>
 					</div>
 				{/if}
+				<Separator class="my-3" />
+				<div class="flex items-start justify-between gap-6">
+					<div>
+						<h3 class="type-heading">Remove function</h3>
+						<p class="mt-1 max-w-[52ch] text-muted-foreground">
+							Stops and deletes the container. The image stays, so you can deploy it again.
+						</p>
+					</div>
+					<AlertDialog.Root>
+						<AlertDialog.Trigger>
+							{#snippet child({ props })}
+								<Button {...props} variant="destructive" disabled={removing}>Remove</Button>
+							{/snippet}
+						</AlertDialog.Trigger>
+						<AlertDialog.Content>
+							<AlertDialog.Header>
+								<AlertDialog.Title>Remove {fn.name}?</AlertDialog.Title>
+								<AlertDialog.Description>
+									The container is stopped and deleted. This can't be undone. The image
+									<span class="type-mono">{fn.image}</span> stays.
+								</AlertDialog.Description>
+							</AlertDialog.Header>
+							<AlertDialog.Footer>
+								<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+								<AlertDialog.Action variant="destructive" onclick={remove}>
+									Remove
+								</AlertDialog.Action>
+							</AlertDialog.Footer>
+						</AlertDialog.Content>
+					</AlertDialog.Root>
+				</div>
 			</section>
 
 			<section class="flex flex-col gap-3">
