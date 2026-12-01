@@ -12,10 +12,19 @@
 	import { api } from '#lib/api.js';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 
+	/** Yōkipack's build settings. An empty field means "none". */
+	type Plan = {
+		Image: string;
+		InstallFiles: string[] | null;
+		Install: string;
+		Build: string;
+		Run: string;
+	};
+	type Detection = { containerfile: string; detected: boolean; plan: Plan };
+
 	let repo = $state('');
 	let files = $state<File[]>([]);
 	let picker = $state<HTMLInputElement>();
-	const folder = $derived(files[0]?.webkitRelativePath.split('/')[0] ?? '');
 	let name = $state('');
 	let port = $state('');
 	let image = $state('');
@@ -23,8 +32,26 @@
 	let creating = $state(false);
 	let branch = $state('main');
 
+	// What Yōkipack found in the picked folder.
+	let detecting = $state(false);
+	let detection = $state<Detection | null>(null);
+	let plan = $state<Plan | null>(null);
+	let preview = $state({ dockerfile: '', error: '' });
+
 	const repos: string[] = [];
 	const portDetected = '';
+	const yokipackPort = '8080'; // Yōkipack's default when no port is given
+
+	const fields = [
+		{ key: 'Image', label: 'Image' },
+		{ key: 'Install', label: 'Install' },
+		{ key: 'Build', label: 'Build' },
+		{ key: 'Run', label: 'Run' }
+	] as const;
+
+	// Paths inside the picked folder: "my-app/src/a.js" becomes "src/a.js".
+	const inside = (f: File) => f.webkitRelativePath.slice(f.webkitRelativePath.indexOf('/') + 1);
+	const folder = $derived(files[0]?.webkitRelativePath.split('/')[0] ?? '');
 
 	const sources = [
 		{ v: 'image', t: 'Container image', d: 'Any image from Docker Hub or another registry.' },
@@ -32,27 +59,112 @@
 		{ v: 'folder', t: 'Folder on this machine', d: 'Same as yokify deploy ./path.' }
 	];
 
+	// Never worth uploading: dependencies are installed again by the build.
+	const skipped = /(^|\/)(node_modules|\.git)\//;
+
+	function slug(s: string) {
+		return s
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, '-')
+			.replace(/^-+|-+$/g, '');
+	}
+
+	/** The picked folder as form data, the way the server expects it. */
+	function folderForm() {
+		const body = new FormData();
+		for (const f of files) {
+			const path = inside(f);
+			if (skipped.test(path)) continue;
+			body.append('files', f);
+			body.append('paths', path);
+		}
+		return body;
+	}
+
+	async function pick(list: FileList | null) {
+		files = [...(list ?? [])];
+		detection = plan = null;
+		if (!files.length) return;
+		detecting = true;
+		try {
+			detection = await api<Detection>(fetch, '/yokipack/detect', {
+				method: 'POST',
+				body: folderForm()
+			});
+			plan = { ...detection.plan };
+			if (!port) port = yokipackPort;
+		} catch (err) {
+			toast.error((err as Error).message);
+		} finally {
+			detecting = false;
+		}
+	}
+
+	// Keep the Dockerfile preview in step with the settings, rendered by Yōkipack.
+	let renders = 0;
+	$effect(() => {
+		if (!plan || detection?.containerfile) return;
+		const body = JSON.stringify({ plan, port: Number(port) || 0 });
+		const id = ++renders;
+		const timer = setTimeout(async () => {
+			try {
+				const res = await api<{ dockerfile: string }>(fetch, '/yokipack/render', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body
+				});
+				if (id === renders) preview = { dockerfile: res.dockerfile, error: '' };
+			} catch (err) {
+				if (id === renders) preview = { dockerfile: '', error: (err as Error).message };
+			}
+		}, 200);
+		return () => clearTimeout(timer);
+	});
+
+	function fromImage() {
+		const containerPort = Number(port);
+		return api<{ Id: string }>(fetch, '/containers', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				image: image.trim(),
+				name: name.trim(),
+				ports: containerPort ? [{ HostIP: '127.0.0.1', ContainerPort: containerPort }] : [],
+				start: true
+			})
+		});
+	}
+
+	function fromFolder(fnName: string) {
+		const body = folderForm();
+		body.append('name', fnName);
+		if (port) body.append('port', port);
+		if (!detection?.containerfile) body.append('plan', JSON.stringify(plan));
+		return api<{ Id: string }>(fetch, '/containers/build', { method: 'POST', body });
+	}
+
 	async function deploy(e: SubmitEvent) {
 		e.preventDefault();
-		if (source !== 'image') {
-			toast('Not connected yet', { description: 'Git and folder deploys come later.' });
+		if (source === 'git') {
+			toast('Not connected yet', { description: 'Git deploys come later.' });
 			return;
 		}
-		const containerPort = Number(port);
+		if (source === 'folder') {
+			if (!detection) {
+				toast.error('Choose a project folder first.');
+				return;
+			}
+			if (!detection.containerfile && preview.error) {
+				toast.error(preview.error);
+				return;
+			}
+		}
+		const fnName = name.trim() || (source === 'folder' ? slug(folder) : '');
 		creating = true;
 		try {
-			const res = await api<{ Id: string }>(fetch, '/containers', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					image: image.trim(),
-					name: name.trim(),
-					ports: containerPort ? [{ HostIP: '127.0.0.1', ContainerPort: containerPort }] : [],
-					start: true
-				})
-			});
-			toast(`Deployed ${name.trim() || image.trim()}`);
-			await goto(`/functions/${name.trim() || res.Id.slice(0, 12)}`);
+			const res = source === 'folder' ? await fromFolder(fnName) : await fromImage();
+			toast(`Deployed ${fnName || image.trim()}`);
+			await goto(`/functions/${fnName || res.Id.slice(0, 12)}`);
 		} catch (err) {
 			toast.error((err as Error).message);
 			creating = false;
@@ -126,23 +238,84 @@
 			</div>
 		</div>
 	{:else}
-		<div class="flex min-w-0 items-center gap-3">
-			<Button type="button" variant="outline" onclick={() => picker?.click()}>
-				<FolderOpen />
-				{folder ? 'Change folder' : 'Choose folder…'}
-			</Button>
-			<span class="type-mono truncate text-muted-foreground">
-				{folder ? `${folder} · ${files.length} files` : 'No folder chosen'}
+		<div class="flex flex-col gap-2">
+			<Label for="folder">Project folder</Label>
+			<div class="flex min-w-0 items-center gap-3">
+				<Button
+					type="button"
+					variant="outline"
+					disabled={detecting}
+					onclick={() => picker?.click()}
+				>
+					<FolderOpen />
+					{folder ? 'Change folder' : 'Choose folder…'}
+				</Button>
+				<span class="type-mono truncate text-muted-foreground">
+					{folder ? `${folder} · ${files.length} files` : 'No folder chosen'}
+				</span>
+			</div>
+			<input
+				bind:this={picker}
+				id="folder"
+				type="file"
+				webkitdirectory
+				class="hidden"
+				onchange={(e) => pick(e.currentTarget.files)}
+			/>
+			<span class="type-label">
+				{#if detecting}
+					Yōkipack is looking at the project…
+				{:else if detection?.containerfile}
+					Built with the folder's own {detection.containerfile}.
+				{:else}
+					node_modules and .git are not uploaded.
+				{/if}
 			</span>
 		</div>
-		<input
-			bind:this={picker}
-			id="folder"
-			type="file"
-			webkitdirectory
-			class="hidden"
-			onchange={(e) => (files = [...(e.currentTarget.files ?? [])])}
-		/>
+
+		{#if plan && detection && !detection.containerfile}
+			<section class="flex flex-col">
+				<h2 class="type-heading">Build settings</h2>
+				<p class="mt-1 mb-3 max-w-[60ch] text-muted-foreground">
+					{detection.detected
+						? "Yōkipack's suggestions for this project. Change anything that's off."
+						: "Yōkipack doesn't know this kind of project yet. Enter at least the image and the run command."}
+				</p>
+				{#each fields as f (f.key)}
+					<div class="grid grid-cols-[96px_minmax(0,1fr)_72px] items-center gap-3 border-b py-2.5">
+						<Label for="plan-{f.key}">{f.label}</Label>
+						<Input id="plan-{f.key}" class="type-mono h-7" bind:value={plan[f.key]} />
+						{#if !detection.detected}
+							<span></span>
+						{:else if plan[f.key] === detection.plan[f.key]}
+							<Badge class="bg-teal-tint text-teal">Detected</Badge>
+						{:else}
+							<span class="type-label">Edited</span>
+						{/if}
+					</div>
+				{/each}
+				<div class="mt-3">
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						onclick={() => detection && (plan = { ...detection.plan })}
+					>
+						Reset to detected
+					</Button>
+				</div>
+			</section>
+
+			<section class="flex flex-col gap-2">
+				<h2 class="type-label tracking-wider uppercase">Dockerfile preview</h2>
+				{#if preview.error}
+					<p class="rounded-lg border p-4 text-muted-foreground">{preview.error}</p>
+				{:else}
+					<pre
+						class="type-mono overflow-x-auto rounded-lg border bg-surface p-4">{preview.dockerfile}</pre>
+				{/if}
+			</section>
+		{/if}
 	{/if}
 
 	<div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_160px]">
@@ -168,14 +341,16 @@
 		</div>
 	</div>
 
-	{#if source !== 'image'}
+	{#if source === 'git'}
 		<p class="text-muted-foreground">
 			Yōkify detects the rest (image, install, build and run) and shows it on the Build tab before
 			the first deploy finishes.
 		</p>
 	{/if}
 	<div class="flex gap-2">
-		<Button type="submit" disabled={creating}>{creating ? 'Deploying…' : 'Deploy'}</Button>
+		<Button type="submit" disabled={creating || detecting}>
+			{creating ? (source === 'folder' ? 'Building…' : 'Deploying…') : 'Deploy'}
+		</Button>
 		<Button variant="outline" href="/">Cancel</Button>
 	</div>
 </form>
