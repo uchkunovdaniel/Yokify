@@ -20,7 +20,7 @@
 <Tooltip.Provider delayDuration={150}>
 	<Sidebar.Provider>
 		<AppSidebar />
-		<Sidebar.Inset>
+		<Sidebar.Inset class="min-w-0">
 			{@render children()}
 		</Sidebar.Inset>
 	</Sidebar.Provider>

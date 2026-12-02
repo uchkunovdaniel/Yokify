@@ -61,10 +61,16 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 	if port != 0 {
 		ports = append(ports, podman.PortMapping{HostIP: "127.0.0.1", ContainerPort: uint16(port)})
 	}
+
+	stream := newBuildStream(w)
+	stream.Log(fmt.Sprintf("Building %s from %s", name, file))
 	response, err := s.rt.CreateContainerFromFile(r.Context(), dir, name,
 		podman.CreateContainerOptions{Name: name, Ports: ports, Start: true},
-		podman.CreateImageOptions{Containerfile: file})
-	writeJSON(w, response, err)
+		podman.CreateImageOptions{Containerfile: file, Out: io.MultiWriter(os.Stdout, stream)})
+	if err == nil {
+		stream.Log("Started " + name)
+	}
+	stream.Finish(response, err)
 }
 
 // writeDockerfile renders the Yōkipack plan into dir, along with a
