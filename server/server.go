@@ -153,6 +153,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/containers", s.CreateContainerFromImage)
 	mux.HandleFunc("GET /api/images", s.GetImages)
 	mux.HandleFunc("DELETE /api/images/{image...}", s.RemoveImages)
+	mux.HandleFunc("POST /api/containers/build", s.CreateContainerFromFolder)
+	mux.HandleFunc("POST /api/yokipack/detect", s.DetectPlan)
+	mux.HandleFunc("POST /api/yokipack/render", s.RenderDockerfile)
 	return http.NewCrossOriginProtection().Handler(mux)
 }
 

@@ -7,7 +7,7 @@
 </script>
 
 <header class="flex min-h-15 flex-wrap items-center gap-3 border-b px-6 py-3">
-	<Sidebar.Trigger class="-ml-2 md:hidden" />
+	<Sidebar.Trigger class="-ml-2" />
 	<div class="min-w-0 flex-1">{@render title()}</div>
 	{#if actions}
 		<div class="flex flex-wrap items-center gap-2">{@render actions()}</div>
