@@ -2,7 +2,11 @@
 	import type { LogLine } from '#lib/types.js';
 
 	// A log well: surface background, mono 12/18, time in ink-3. Status colour only on the level.
-	let { lines, class: className = '' }: { lines: LogLine[]; class?: string } = $props();
+	let {
+		lines,
+		wrap = false,
+		class: className = ''
+	}: { lines: LogLine[]; wrap?: boolean; class?: string } = $props();
 
 	const levelClass = { info: 'text-ink-3', warn: 'text-building', error: 'text-failed' };
 </script>
@@ -13,10 +17,17 @@
 	aria-live="polite"
 >
 	{#each lines as l, i (i)}
-		<div class="flex gap-4 whitespace-pre">
-			<time class="text-ink-3">{l.t}</time>
+		<div class="flex gap-4 {wrap ? 'whitespace-pre-wrap' : 'whitespace-pre'}">
+			<time class="shrink-0 text-ink-3">{l.t}</time>
 			<span class="w-10 shrink-0 uppercase {levelClass[l.level]}">{l.level}</span>
-			<span class={l.level === 'error' ? 'text-failed' : 'text-foreground'}>{l.text}</span>
+			<span
+				class={[
+					l.level === 'error' ? 'text-failed' : 'text-foreground',
+					wrap && 'min-w-0 wrap-anywhere'
+				]}
+			>
+				{l.text}
+			</span>
 		</div>
 	{/each}
 </div>

@@ -14,11 +14,48 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import PageHeader from '#lib/components/page-header.svelte';
 	import StatusDot from '#lib/components/status-dot.svelte';
-	import { sourceLabel, type Fn, type Deployment, type LogLine } from '#lib/types.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import LogView from '#lib/components/log-view.svelte';
+	import { type Deployment, type LogLine } from '#lib/types.js';
+	import { goto, invalidate } from '$app/navigation';
+	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 
-	let fn = $state<Fn | undefined>(undefined);
+	import { api } from '#lib/api.js';
+
+	let { data } = $props();
+	const fn = $derived(data.fn);
+
+	let busy = $state(false);
+
+	async function act(action: 'start' | 'stop') {
+		if (!fn) return;
+		busy = true;
+		try {
+			await api(fetch, `/containers/${fn.id}/${action}`, { method: 'POST' });
+			toast(action === 'start' ? `Started ${fn.name}` : `Stopped ${fn.name}`);
+			await invalidate('app:containers');
+		} catch (e) {
+			toast.error((e as Error).message);
+		} finally {
+			busy = false;
+		}
+	}
+
+	let removing = $state(false);
+
+	async function remove() {
+		if (!fn) return;
+		removing = true;
+		try {
+			await api(fetch, `/containers/${fn.id}`, { method: 'DELETE' });
+			toast(`Removed ${fn.name}`);
+			await goto('/');
+		} catch (e) {
+			toast.error((e as Error).message);
+			removing = false;
+		}
+	}
+
 	let history = $state<Deployment[]>([]);
 	let log = $state({ lines: [] as LogLine[], paused: true });
 
@@ -71,14 +108,25 @@
 		{/snippet}
 		{#snippet actions()}
 			{#if fn.address}
-				<Button href="http://{fn.address}" class="bg-teal text-primary-foreground hover:bg-teal/85">
+				<Button
+					target="_blank"
+					href="http://{fn.address}"
+					class="bg-teal text-primary-foreground hover:bg-teal/85"
+				>
 					Open app
 				</Button>
 			{/if}
 			<Button
+				variant="outline"
+				disabled={busy}
+				onclick={() => act(fn.status === 'Running' ? 'stop' : 'start')}
+			>
+				{fn.status === 'Running' ? 'Stop' : 'Start'}
+			</Button>
+			<Button
 				onclick={() =>
 					toast('Deploy started', {
-						description: `${fn.name} · building from ${sourceLabel(fn.source)}`
+						description: `${fn.name}`
 					})}
 			>
 				Deploy
@@ -106,13 +154,14 @@
 				<dl class="grid grid-cols-[120px_minmax(0,1fr)] gap-x-4 gap-y-3">
 					<dt class="text-muted-foreground">Status</dt>
 					<dd><StatusDot status={fn.status} /></dd>
-					<dt class="text-muted-foreground">Source</dt>
-					<dd>{sourceLabel(fn.source)}</dd>
+					<dt class="text-muted-foreground">Container</dt>
+					<dd class="type-mono">{fn.id.slice(0, 12)}</dd>
 					<dt class="text-muted-foreground">Image</dt>
 					<dd class="type-mono">{fn.image}</dd>
 					<dt class="text-muted-foreground">Address</dt>
 					<dd class="type-mono">
 						{#if fn.address}<a
+								target="_blank"
 								href="http://{fn.address}"
 								class="text-teal underline-offset-4 hover:underline"
 							>
@@ -150,6 +199,37 @@
 						</Select.Root>
 					</div>
 				{/if}
+				<Separator class="my-3" />
+				<div class="flex items-start justify-between gap-6">
+					<div>
+						<h3 class="type-heading">Remove function</h3>
+						<p class="mt-1 max-w-[52ch] text-muted-foreground">
+							Stops and deletes the container. The image stays, so you can deploy it again.
+						</p>
+					</div>
+					<AlertDialog.Root>
+						<AlertDialog.Trigger>
+							{#snippet child({ props })}
+								<Button {...props} variant="destructive" disabled={removing}>Remove</Button>
+							{/snippet}
+						</AlertDialog.Trigger>
+						<AlertDialog.Content>
+							<AlertDialog.Header>
+								<AlertDialog.Title>Remove {fn.name}?</AlertDialog.Title>
+								<AlertDialog.Description>
+									The container is stopped and deleted. This can't be undone. The image
+									<span class="type-mono">{fn.image}</span> stays.
+								</AlertDialog.Description>
+							</AlertDialog.Header>
+							<AlertDialog.Footer>
+								<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+								<AlertDialog.Action variant="destructive" onclick={remove}>
+									Remove
+								</AlertDialog.Action>
+							</AlertDialog.Footer>
+						</AlertDialog.Content>
+					</AlertDialog.Root>
+				</div>
 			</section>
 
 			<section class="flex flex-col gap-3">
@@ -203,7 +283,7 @@
 				}}
 			>
 				<p class="mb-4 max-w-[60ch] text-muted-foreground">
-					Yōkify found a {fn.runtime} project. These are suggestions; change anything before you deploy.
+					Yōkipack's suggestions for this project.
 				</p>
 				{#each fields as f (f.key)}
 					<div class="grid grid-cols-[96px_minmax(0,1fr)_72px] items-center gap-3 border-b py-2.5">
@@ -284,9 +364,11 @@
 	</PageHeader>
 	<Empty.Root class="m-6 border">
 		<Empty.Header>
-			<Empty.Title class="type-heading">No function called “{page.params.name}”</Empty.Title>
+			<Empty.Title class="type-heading">
+				{data.error ? "Can't reach the server" : `No function called “${page.params.name}”`}
+			</Empty.Title>
 			<Empty.Description>
-				It may have been removed, or the server is not connected yet.
+				{data.error ?? 'It may have been removed.'}
 			</Empty.Description>
 		</Empty.Header>
 		<Empty.Content><Button variant="outline" href="/">Back to functions</Button></Empty.Content>
