@@ -16,14 +16,13 @@ export interface Fn {
 }
 
 export interface Deployment {
+	id: number;
 	fn: string;
-	commit: string;
-	message: string;
-	author: string;
+	source: string; // image, folder or git
+	image: string;
 	when: string;
 	duration: string;
 	result: 'Success' | 'Failed' | 'Building';
-	live?: boolean;
 }
 
 export type Level = 'info' | 'warn' | 'error';

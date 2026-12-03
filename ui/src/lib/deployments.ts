@@ -1,0 +1,52 @@
+import { ago } from '#lib/containers.js';
+import type { Deployment, LogLine } from '#lib/types.js';
+
+/** A deployment as GET /api/deployments sends it. */
+export interface ApiDeployment {
+	id: number;
+	function: string;
+	source: string;
+	image: string;
+	startedAt: string; // ISO date
+	finishedAt: string | null; // null while building
+	result: 'building' | 'success' | 'failed';
+	log?: string; // only from GET /api/deployments/{id}
+}
+
+const results = { building: 'Building', success: 'Success', failed: 'Failed' } as const;
+
+function duration(start: string, end: string | null): string {
+	if (!end) return '—';
+	const s = Math.round((new Date(end).getTime() - new Date(start).getTime()) / 1000);
+	return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
+
+export function toDeployment(d: ApiDeployment): Deployment {
+	return {
+		id: d.id,
+		fn: d.function,
+		source: d.source,
+		image: d.image,
+		when: ago(d.startedAt),
+		duration: duration(d.startedAt, d.finishedAt),
+		result: results[d.result]
+	};
+}
+
+/** Splits a saved build log into lines for LogView. A failed build's last line is its error. */
+export function logLines(d: ApiDeployment): LogLine[] {
+	const lines = (d.log ?? '').split('\n');
+	if (lines.at(-1) === '') lines.pop();
+	return lines.map((text, i) => ({
+		t: '',
+		level: d.result === 'failed' && i === lines.length - 1 ? 'error' : 'info',
+		text
+	}));
+}
+
+/** A function as GET /api/functions/{name} sends it: where it came from and what its last deploy used. */
+export interface SavedFunction {
+	name: string;
+	source: 'image' | 'folder' | 'git';
+	settings: { image?: string; port?: number; plan?: unknown };
+}
