@@ -16,11 +16,12 @@
 	import StatusDot from '#lib/components/status-dot.svelte';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import LogView from '#lib/components/log-view.svelte';
-	import { type Deployment, type LogLine } from '#lib/types.js';
+	import { type LogLine } from '#lib/types.js';
 	import { goto, invalidate } from '$app/navigation';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 
 	import { api } from '#lib/api.js';
+	import { buildFolder, folderForm } from '#lib/folder.js';
 
 	let { data } = $props();
 	const fn = $derived(data.fn);
@@ -41,6 +42,47 @@
 		}
 	}
 
+	let deploying = $state(false);
+	let folderPicker = $state<HTMLInputElement>();
+
+	// Deploys the function again the way it was last deployed. A folder can't be
+	// read again without asking, so for a folder function this opens the picker.
+	function deploy() {
+		if (!fn || !data.saved) return;
+		if (data.saved.source === 'folder') folderPicker?.click();
+		else
+			void deployAgain(() =>
+				api(fetch, `/functions/${encodeURIComponent(fn.name)}/deploy`, { method: 'POST' })
+			);
+	}
+
+	function deployFolder(list: FileList | null) {
+		const files = [...(list ?? [])];
+		if (folderPicker) folderPicker.value = ''; // so the same folder can be picked next time
+		if (!fn || !data.saved || !files.length) return;
+		const body = folderForm(files);
+		body.append('name', fn.name);
+		const { port, plan } = data.saved.settings;
+		if (port) body.append('port', String(port));
+		if (plan) body.append('plan', JSON.stringify(plan));
+		void deployAgain(() => buildFolder(fetch, body, () => {}));
+	}
+
+	async function deployAgain(run: () => Promise<unknown>) {
+		if (!fn) return;
+		deploying = true;
+		const id = toast.loading(`Deploying ${fn.name}…`);
+		try {
+			await run();
+			toast.success(`Deployed ${fn.name}`, { id });
+			await invalidate('app:containers');
+		} catch (e) {
+			toast.error((e as Error).message, { id });
+		} finally {
+			deploying = false;
+		}
+	}
+
 	let removing = $state(false);
 
 	async function remove() {
@@ -56,7 +98,7 @@
 		}
 	}
 
-	let history = $state<Deployment[]>([]);
+	const history = $derived(data.history);
 	let log = $state({ lines: [] as LogLine[], paused: true });
 
 	// Build settings suggested by Yōkipack. "Detected" until someone edits the value.
@@ -124,13 +166,19 @@
 				{fn.status === 'Running' ? 'Stop' : 'Start'}
 			</Button>
 			<Button
-				onclick={() =>
-					toast('Deploy started', {
-						description: `${fn.name}`
-					})}
+				disabled={deploying || !data.saved}
+				title={data.saved ? undefined : 'Yōkify has no record of deploying this function'}
+				onclick={deploy}
 			>
-				Deploy
+				{deploying ? 'Deploying…' : 'Deploy'}
 			</Button>
+			<input
+				bind:this={folderPicker}
+				type="file"
+				webkitdirectory
+				hidden
+				onchange={(e) => deployFolder(e.currentTarget.files)}
+			/>
 		{/snippet}
 	</PageHeader>
 
@@ -236,31 +284,15 @@
 				<h2 class="type-heading">Deployments</h2>
 				<Table.Root>
 					<Table.Body>
-						{#each history as d (d.commit)}
+						{#each history as d (d.id)}
 							<Table.Row class="h-12">
 								<Table.Cell class="w-28"><StatusDot status={d.result} /></Table.Cell>
 								<Table.Cell class="w-full max-w-0">
-									<div class="truncate">
-										<span class="type-mono text-muted-foreground">{d.commit}</span>
-										{d.message}
-									</div>
-									<div class="type-label">{d.author} · {d.when} · {d.duration}</div>
+									<div class="type-mono truncate text-muted-foreground">{d.image || d.source}</div>
+									<div class="type-label">{d.when} · {d.duration}</div>
 								</Table.Cell>
 								<Table.Cell class="text-right">
-									{#if d.live}
-										<Badge variant="secondary">Live</Badge>
-									{:else if d.result === 'Success'}
-										<Button
-											variant="outline"
-											size="sm"
-											onclick={() =>
-												toast(`Rolled back to ${d.commit}`, {
-													description: 'No rebuild needed. The old image is running again.'
-												})}
-										>
-											Roll back
-										</Button>
-									{/if}
+									<Button variant="ghost" size="sm" href="/deployments/{d.id}">Build log</Button>
 								</Table.Cell>
 							</Table.Row>
 						{:else}

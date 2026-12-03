@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"Yokify/ui"
 
 	"Yokify/podman"
+	"Yokify/store"
 
 	_ "Yokify/docs" // Add swagger docs
 
@@ -24,8 +26,8 @@ type runtime interface {
 	RestartContainer(ctx context.Context, container string) error
 	CreateContainerFromImage(ctx context.Context, image string,
 		options podman.CreateContainerOptions) (types.ContainerCreateResponse, error)
-	CreateContainerFromFile(ctx context.Context, projectRoot string, name string,
-		containerOptions podman.CreateContainerOptions, imageOptions podman.CreateImageOptions) (types.ContainerCreateResponse, error)
+	CreateImage(ctx context.Context, projectRoot string, name string, options podman.CreateImageOptions) (*types.BuildReport, error)
+	PullImage(ctx context.Context, image string) ([]string, error)
 	GetImages(ctx context.Context) ([]*types.ImageSummary, error)
 	RemoveImages(ctx context.Context, imagesList []string) error
 }
@@ -39,11 +41,14 @@ type createContainerRequest struct {
 }
 
 // Server is a REST API server for managing containers and images.
-type Server struct{ rt runtime }
+type Server struct {
+	rt runtime
+	db *store.Store // settings and deployment history
+}
 
-// New creates a new server instance with the given runtime.
-func New(rt runtime) *Server {
-	return &Server{rt: rt}
+// New creates a new server instance with the given runtime and database.
+func New(rt runtime, db *store.Store) *Server {
+	return &Server{rt: rt, db: db}
 }
 
 // GetContainers get-containers
@@ -105,13 +110,47 @@ func (s *Server) CreateContainerFromImage(w http.ResponseWriter, r *http.Request
 		http.Error(w, "image is required", http.StatusBadRequest)
 		return
 	}
+	if req.Name == "" {
+		req.Name = nameFromImage(req.Image)
+	}
+	s.deployImage(w, r, req, false)
+}
 
-	response, err := s.rt.CreateContainerFromImage(r.Context(), req.Image, podman.CreateContainerOptions{
-		Name:  req.Name,
-		Ports: req.Ports,
-		Env:   req.Env,
-		Start: req.Start,
-	})
+// deployImage runs req.Image as the function req.Name, in place of its old
+// container, and records the deployment. With pull, it first fetches the
+// newest copy of the image, and a failed pull leaves the old container alone.
+func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, req createContainerRequest, pull bool) {
+	deployment, err := s.startDeployment(r.Context(), req.Name, "image", req.Image,
+		functionSettings{Image: req.Image, Ports: req.Ports, Env: req.Env})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	var output strings.Builder
+	logf := func(line string) { output.WriteString(line + "\n") }
+	var response types.ContainerCreateResponse
+	if pull && !strings.HasPrefix(req.Image, "localhost/") {
+		// Images built on this machine aren't in any registry; they're used as they are.
+		_, err = s.rt.PullImage(r.Context(), req.Image)
+		if err == nil {
+			logf("Pulled " + req.Image)
+		}
+	}
+	if err == nil {
+		response, err = s.replaceContainer(r.Context(), req.Image, podman.CreateContainerOptions{
+			Name:  req.Name,
+			Ports: req.Ports,
+			Env:   req.Env,
+			Start: req.Start,
+		}, logf)
+	}
+	if err != nil {
+		logf(err.Error())
+	} else {
+		logf("Created " + req.Name + " from " + req.Image)
+	}
+	s.finishDeployment(r.Context(), deployment, err, output.String())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -156,6 +195,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/containers/build", s.CreateContainerFromFolder)
 	mux.HandleFunc("POST /api/yokipack/detect", s.DetectPlan)
 	mux.HandleFunc("POST /api/yokipack/render", s.RenderDockerfile)
+	mux.HandleFunc("GET /api/deployments", s.GetDeployments)
+	mux.HandleFunc("GET /api/deployments/{id}", s.GetDeployment)
+	mux.HandleFunc("GET /api/functions/{name}", s.GetFunction)
+	mux.HandleFunc("POST /api/functions/{name}/deploy", s.RedeployFunction)
 	return http.NewCrossOriginProtection().Handler(mux)
 }
 

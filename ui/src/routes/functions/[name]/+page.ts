@@ -1,13 +1,40 @@
 import { api } from '#lib/api.js';
 import { toRow, type Container } from '#lib/containers.js';
+import { toDeployment, type ApiDeployment, type SavedFunction } from '#lib/deployments.js';
 
 export const load = async ({ fetch, params, depends }) => {
 	depends('app:containers');
 	try {
 		const list = (await api<Container[] | null>(fetch, '/containers')) ?? [];
 		const c = list.find((c) => c.Names?.includes(params.name) || c.Id.startsWith(params.name));
-		return { fn: c ? toRow(c) : null, error: null as string | null };
+		const fn = c ? toRow(c) : null;
+		return {
+			fn,
+			history: fn ? await history(fetch, fn.name) : [],
+			saved: fn ? await saved(fetch, fn.name) : null,
+			error: null as string | null
+		};
 	} catch (e) {
-		return { fn: null, error: (e as Error).message };
+		return { fn: null, history: [], saved: null, error: (e as Error).message };
 	}
 };
+
+// The function's deployments, newest first. The page still works without them.
+async function history(f: typeof fetch, name: string) {
+	try {
+		const list = await api<ApiDeployment[]>(f, `/deployments?function=${encodeURIComponent(name)}`);
+		return list.map(toDeployment);
+	} catch {
+		return [];
+	}
+}
+
+// How the function was last deployed, so Deploy can do it again. null when
+// Yōkify has no record of it, such as a container made outside Yōkify.
+async function saved(f: typeof fetch, name: string) {
+	try {
+		return await api<SavedFunction>(f, `/functions/${encodeURIComponent(name)}`);
+	} catch {
+		return null;
+	}
+}

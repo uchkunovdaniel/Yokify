@@ -13,6 +13,7 @@ import (
 
 	"Yokify/podman"
 	"Yokify/server"
+	"Yokify/store"
 )
 
 func main() {
@@ -24,7 +25,18 @@ func main() {
 		log.Fatal(err)
 	}
 
-	srv := &http.Server{Addr: "127.0.0.1:8080", Handler: server.New(pm).Handler(), ReadHeaderTimeout: 5 * time.Second}
+	dbPath, err := store.DefaultPath()
+	if err != nil {
+		log.Fatal(err)
+	}
+	db, err := store.Open(ctx, dbPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	log.Printf("database: %s", dbPath)
+
+	srv := &http.Server{Addr: "127.0.0.1:8080", Handler: server.New(pm, db).Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)

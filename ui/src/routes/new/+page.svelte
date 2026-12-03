@@ -9,7 +9,8 @@
 	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js';
 	import PageHeader from '#lib/components/page-header.svelte';
 	import { goto } from '$app/navigation';
-	import { api, apiStream } from '#lib/api.js';
+	import { api } from '#lib/api.js';
+	import { buildFolder, folderForm } from '#lib/folder.js';
 	import LogView from '#lib/components/log-view.svelte';
 	import type { LogLine } from '#lib/types.js';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
@@ -23,8 +24,6 @@
 		Run: string;
 	};
 	type Detection = { containerfile: string; detected: boolean; plan: Plan };
-	/** One line of the build route's streamed answer. */
-	type BuildEvent = { log?: string; id?: string; error?: string };
 
 	let repo = $state('');
 	let files = $state<File[]>([]);
@@ -67,8 +66,6 @@
 		{ key: 'Run', label: 'Run' }
 	] as const;
 
-	// Paths inside the picked folder: "my-app/src/a.js" becomes "src/a.js".
-	const inside = (f: File) => f.webkitRelativePath.slice(f.webkitRelativePath.indexOf('/') + 1);
 	const folder = $derived(files[0]?.webkitRelativePath.split('/')[0] ?? '');
 
 	const sources = [
@@ -77,26 +74,11 @@
 		{ v: 'folder', t: 'Folder on this machine', d: 'Same as yokify deploy ./path.' }
 	];
 
-	// Never worth uploading: dependencies are installed again by the build.
-	const skipped = /(^|\/)(node_modules|\.git)\//;
-
 	function slug(s: string) {
 		return s
 			.toLowerCase()
 			.replace(/[^a-z0-9]+/g, '-')
 			.replace(/^-+|-+$/g, '');
-	}
-
-	/** The picked folder as form data, the way the server expects it. */
-	function folderForm() {
-		const body = new FormData();
-		for (const f of files) {
-			const path = inside(f);
-			if (skipped.test(path)) continue;
-			body.append('files', f);
-			body.append('paths', path);
-		}
-		return body;
 	}
 
 	async function pick(list: FileList | null) {
@@ -107,7 +89,7 @@
 		try {
 			detection = await api<Detection>(fetch, '/yokipack/detect', {
 				method: 'POST',
-				body: folderForm()
+				body: folderForm(files)
 			});
 			plan = { ...detection.plan };
 			if (!port) port = yokipackPort;
@@ -154,19 +136,13 @@
 	}
 
 	async function fromFolder(fnName: string) {
-		const body = folderForm();
+		const body = folderForm(files);
 		body.append('name', fnName);
 		if (port) body.append('port', port);
 		if (!detection?.containerfile) body.append('plan', JSON.stringify(plan));
 		buildLog = [];
 		addLog('info', 'Uploading the folder');
-		let id = '';
-		await apiStream<BuildEvent>(fetch, '/containers/build', { method: 'POST', body }, (e) => {
-			if (e.log !== undefined) addLog('info', e.log);
-			if (e.error) throw new Error(e.error);
-			if (e.id) id = e.id;
-		});
-		if (!id) throw new Error('The build stopped before it finished.');
+		const id = await buildFolder(fetch, body, (line) => addLog('info', line));
 		return { Id: id };
 	}
 
