@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 
 	"go.podman.io/podman/v6/pkg/domain/entities/types"
@@ -23,7 +24,8 @@ type buildStream struct {
 	mu   sync.Mutex
 	rc   *http.ResponseController
 	enc  *json.Encoder
-	rest []byte // the start of a line whose newline hasn't arrived yet
+	rest []byte          // the start of a line whose newline hasn't arrived yet
+	out  strings.Builder // every line sent, kept as the deployment's log
 }
 
 func newBuildStream(w http.ResponseWriter) *buildStream {
@@ -43,7 +45,7 @@ func (s *buildStream) Write(p []byte) (int, error) {
 		if !ok {
 			break
 		}
-		s.send(buildEvent{Log: string(line)})
+		s.line(string(line))
 		s.rest = rest
 	}
 	// Never fail the build because the browser went away; the request
@@ -56,7 +58,7 @@ func (s *buildStream) Log(line string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.flushRest()
-	s.send(buildEvent{Log: line})
+	s.line(line)
 }
 
 // Finish sends what's left of the output and the result.
@@ -65,6 +67,7 @@ func (s *buildStream) Finish(res types.ContainerCreateResponse, err error) {
 	defer s.mu.Unlock()
 	s.flushRest()
 	if err != nil {
+		s.out.WriteString(err.Error() + "\n")
 		s.send(buildEvent{Error: err.Error()})
 		return
 	}
@@ -74,9 +77,22 @@ func (s *buildStream) Finish(res types.ContainerCreateResponse, err error) {
 // flushRest sends a line the build left without a newline.
 func (s *buildStream) flushRest() {
 	if len(s.rest) > 0 {
-		s.send(buildEvent{Log: string(s.rest)})
+		s.line(string(s.rest))
 		s.rest = nil
 	}
+}
+
+// Output returns every line sent so far, the error included.
+func (s *buildStream) Output() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.out.String()
+}
+
+// line sends one line of output and keeps it for Output.
+func (s *buildStream) line(text string) {
+	s.out.WriteString(text + "\n")
+	s.send(buildEvent{Log: text})
 }
 
 func (s *buildStream) send(e buildEvent) {
