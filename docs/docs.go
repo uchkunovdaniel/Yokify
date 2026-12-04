@@ -44,6 +44,54 @@ const docTemplate = `{
                 "responses": {}
             }
         },
+        "/api/containers/build": {
+            "post": {
+                "description": "Builds the uploaded project folder and creates and starts a container.\nA folder without a Containerfile or Dockerfile is built from the Yōkipack plan.",
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "tags": [
+                    "Server"
+                ],
+                "summary": "create-container-from-folder",
+                "parameters": [
+                    {
+                        "type": "file",
+                        "description": "project files, repeated",
+                        "name": "files",
+                        "in": "formData",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "path of each file inside the folder, in the same order as files",
+                        "name": "paths",
+                        "in": "formData",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "function name, also used for the image",
+                        "name": "name",
+                        "in": "formData",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "port the app listens on",
+                        "name": "port",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Yōkipack plan as JSON, required when the folder has no Containerfile or Dockerfile",
+                        "name": "plan",
+                        "in": "formData"
+                    }
+                ],
+                "responses": {}
+            }
+        },
         "/api/containers/{id}": {
             "delete": {
                 "description": "remove-container",
@@ -101,6 +149,110 @@ const docTemplate = `{
                 "responses": {}
             }
         },
+        "/api/deployments": {
+            "get": {
+                "description": "the 100 newest deployments, without their logs",
+                "tags": [
+                    "Server"
+                ],
+                "summary": "get-deployments",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "only this function's deployments",
+                        "name": "function",
+                        "in": "query"
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/deployments/{id}": {
+            "get": {
+                "description": "one deployment with its build log",
+                "tags": [
+                    "Server"
+                ],
+                "summary": "get-deployment",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/functions": {
+            "get": {
+                "description": "Every function Yōkify deployed, by name, with the settings of its last deploy.",
+                "tags": [
+                    "Server"
+                ],
+                "summary": "get-functions",
+                "responses": {}
+            }
+        },
+        "/api/functions/{name}": {
+            "get": {
+                "description": "A function's source, the settings of its last deploy and the deployment a rollback would return to.",
+                "tags": [
+                    "Server"
+                ],
+                "summary": "get-function",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "function name",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/functions/{name}/deploy": {
+            "post": {
+                "description": "Deploys an image function again with the settings of its last deploy, pulling the image first.\nFolder functions are deployed again by uploading the folder to /api/containers/build.",
+                "tags": [
+                    "Server"
+                ],
+                "summary": "redeploy-function",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "function name",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/functions/{name}/rollback": {
+            "post": {
+                "description": "Deploys the function's previous version again: the image of its newest successful deployment\nthat differs from the one running, with the function's current settings. The swap is blue-green,\nso the running version keeps serving if the old one doesn't come up.",
+                "tags": [
+                    "Server"
+                ],
+                "summary": "rollback-function",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "function name",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
         "/api/images": {
             "get": {
                 "description": "get-images",
@@ -125,6 +277,56 @@ const docTemplate = `{
                         "name": "image",
                         "in": "path",
                         "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/yokipack/detect": {
+            "post": {
+                "description": "Asks Yōkipack for build settings for the uploaded project folder.",
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "tags": [
+                    "Yōkipack"
+                ],
+                "summary": "detect-plan",
+                "parameters": [
+                    {
+                        "type": "file",
+                        "description": "project files, repeated",
+                        "name": "files",
+                        "in": "formData",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "path of each file inside the folder, in the same order as files",
+                        "name": "paths",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/yokipack/render": {
+            "post": {
+                "description": "Renders a Yōkipack plan as a Dockerfile.",
+                "tags": [
+                    "Yōkipack"
+                ],
+                "summary": "render-dockerfile",
+                "parameters": [
+                    {
+                        "description": "plan and port",
+                        "name": "plan",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.renderRequest"
+                        }
                     }
                 ],
                 "responses": {}
@@ -157,6 +359,9 @@ const docTemplate = `{
         },
         "server.createContainerRequest": {
             "type": "object",
+            "required": [
+                "image"
+            ],
             "properties": {
                 "env": {
                     "type": "object",
@@ -180,6 +385,9 @@ const docTemplate = `{
                     "type": "boolean"
                 }
             }
+        },
+        "server.renderRequest": {
+            "type": "object"
         }
     }
 }`
