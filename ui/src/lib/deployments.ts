@@ -8,6 +8,7 @@ export interface ApiDeployment {
 	function: string;
 	source: string;
 	image: string;
+	imageId?: string; // the exact image, once a deploy succeeded
 	startedAt: string; // ISO date
 	finishedAt: string | null; // null while building
 	result: 'building' | 'success' | 'failed';
@@ -50,6 +51,7 @@ export interface SavedFunction {
 	name: string;
 	source: 'image' | 'folder' | 'git';
 	settings: { image?: string; port?: number; plan?: unknown; address?: string };
+	previous?: ApiDeployment; // the deployment Roll back returns to
 }
 
 /** Each function's saved address, by name. The list still works without them. */
