@@ -21,14 +21,24 @@ export function folderForm(files: File[]) {
 	return body;
 }
 
-/** Sends a folder to the build route, passing each line of output to onLog. Returns the new container's ID. */
-export async function buildFolder(f: typeof fetch, body: FormData, onLog: (line: string) => void) {
+/** Calls a route that streams a build, passing each line of output to onLog. Returns the new container's ID. */
+export async function streamBuild(
+	f: typeof fetch,
+	path: string,
+	init: RequestInit,
+	onLog: (line: string) => void
+) {
 	let id = '';
-	await apiStream<BuildEvent>(f, '/containers/build', { method: 'POST', body }, (e) => {
+	await apiStream<BuildEvent>(f, path, init, (e) => {
 		if (e.log !== undefined) onLog(e.log);
 		if (e.error) throw new Error(e.error);
 		if (e.id) id = e.id;
 	});
 	if (!id) throw new Error('The build stopped before it finished.');
 	return id;
+}
+
+/** Sends a folder to the build route, passing each line of output to onLog. Returns the new container's ID. */
+export function buildFolder(f: typeof fetch, body: FormData, onLog: (line: string) => void) {
+	return streamBuild(f, '/containers/build', { method: 'POST', body }, onLog);
 }

@@ -11,6 +11,7 @@
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.js';
 	import { buildFolder, folderForm } from '#lib/folder.js';
+	import { deployRepository, getGitHub, getRepositories, type Repository } from '#lib/github.js';
 	import LogView from '#lib/components/log-view.svelte';
 	import type { LogLine } from '#lib/types.js';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
@@ -33,7 +34,7 @@
 	let image = $state('');
 	let source = $state('image');
 	let creating = $state(false);
-	let branch = $state('main');
+	let branch = $state('');
 
 	// What Yōkipack found in the picked folder.
 	let detecting = $state(false);
@@ -55,7 +56,37 @@
 		if (el) el.scrollTop = el.scrollHeight;
 	});
 
-	const repos: string[] = [];
+	// The repositories New function can deploy, loaded the first time Git is chosen.
+	type Repos =
+		| { kind: 'loading' }
+		| { kind: 'unconnected' }
+		| { kind: 'failed'; message: string }
+		| { kind: 'ready'; list: Repository[]; manageUrl?: string };
+	let repos = $state<Repos | null>(null);
+	let autoName = ''; // the name filled in from the repository, replaced when another is chosen
+
+	$effect(() => {
+		if (source !== 'git' || repos) return;
+		repos = { kind: 'loading' };
+		void loadRepos();
+	});
+
+	async function loadRepos() {
+		try {
+			const gh = await getGitHub(fetch);
+			repos = gh.connected
+				? { kind: 'ready', list: await getRepositories(fetch), manageUrl: gh.manageUrl }
+				: { kind: 'unconnected' };
+		} catch (e) {
+			repos = { kind: 'failed', message: (e as Error).message };
+		}
+	}
+
+	function pickRepo(fullName: string) {
+		const r = repos?.kind === 'ready' ? repos.list.find((x) => x.fullName === fullName) : undefined;
+		if (r) branch = r.defaultBranch;
+		if (!name.trim() || name === autoName) name = autoName = slug(fullName.split('/')[1] ?? '');
+	}
 	const portDetected = '';
 	const yokipackPort = '8080'; // Yōkipack's default when no port is given
 
@@ -70,7 +101,7 @@
 
 	const sources = [
 		{ v: 'image', t: 'Container image', d: 'Any image from Docker Hub or another registry.' },
-		{ v: 'git', t: 'Git repository', d: 'GitHub, GitLab or Bitbucket. Redeploys on push.' },
+		{ v: 'git', t: 'Git repository', d: 'A GitHub repository, built from its newest commit.' },
 		{ v: 'folder', t: 'Folder on this machine', d: 'Same as yokify deploy ./path.' }
 	];
 
@@ -146,10 +177,21 @@
 		return { Id: id };
 	}
 
+	async function fromGit(fnName: string) {
+		buildLog = [];
+		addLog('info', `Deploying ${repo} · ${branch.trim()}`);
+		const id = await deployRepository(
+			fetch,
+			{ repo, branch: branch.trim(), name: fnName, port: Number(port || yokipackPort) },
+			(line) => addLog('info', line)
+		);
+		return { Id: id };
+	}
+
 	async function deploy(e: SubmitEvent) {
 		e.preventDefault();
-		if (source === 'git') {
-			toast('Not connected yet', { description: 'Git deploys come later.' });
+		if (source === 'git' && (!repo || !branch.trim())) {
+			toast.error('Choose a repository and a branch first.');
 			return;
 		}
 		if (source === 'folder') {
@@ -162,15 +204,22 @@
 				return;
 			}
 		}
-		const fnName = name.trim() || (source === 'folder' ? slug(folder) : '');
+		const fnName =
+			name.trim() ||
+			(source === 'folder' ? slug(folder) : source === 'git' ? slug(repo.split('/')[1] ?? '') : '');
 		creating = true;
 		try {
-			const res = source === 'folder' ? await fromFolder(fnName) : await fromImage();
+			const res =
+				source === 'folder'
+					? await fromFolder(fnName)
+					: source === 'git'
+						? await fromGit(fnName)
+						: await fromImage();
 			toast(`Deployed ${fnName || image.trim()}`);
 			await goto(`/functions/${fnName || res.Id.slice(0, 12)}`);
 		} catch (err) {
 			const message = (err as Error).message;
-			if (source === 'folder') addLog('error', message);
+			if (source !== 'image') addLog('error', message);
 			toast.error(message);
 			creating = false;
 		}
@@ -226,23 +275,58 @@
 				<span class="type-label">Pulled from the registry if it isn't on this machine yet.</span>
 			</div>
 		{:else if source === 'git'}
-			<div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_160px]">
-				<div class="flex flex-col gap-2">
-					<Label for="repo">Repository</Label>
-					<Select.Root type="single" bind:value={repo}>
-						<Select.Trigger id="repo" class="w-full">
-							{repo || 'Connect a Git account first'}
-						</Select.Trigger>
-						<Select.Content>
-							{#each repos as r (r)}<Select.Item value={r}>{r}</Select.Item>{/each}
-						</Select.Content>
-					</Select.Root>
+			{#if repos?.kind === 'unconnected'}
+				<p class="rounded-lg border p-4 text-muted-foreground">
+					Connect GitHub in Settings first.
+					<a href="/settings#git" class="text-foreground underline underline-offset-4">
+						Open Settings
+					</a>
+				</p>
+			{:else if repos?.kind === 'failed'}
+				<p class="rounded-lg border p-4 text-muted-foreground">
+					Can't list the repositories: {repos.message}
+				</p>
+			{:else}
+				<div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_160px]">
+					<div class="flex flex-col gap-2">
+						<Label for="repo">Repository</Label>
+						<Select.Root type="single" bind:value={repo} onValueChange={pickRepo}>
+							<Select.Trigger id="repo" class="w-full" disabled={repos?.kind !== 'ready'}>
+								{repo ||
+									(repos?.kind !== 'ready'
+										? 'Loading repositories…'
+										: repos.list.length
+											? 'Choose a repository'
+											: 'The GitHub App can read no repositories yet')}
+							</Select.Trigger>
+							<Select.Content>
+								{#if repos?.kind === 'ready'}
+									{#each repos.list as r (r.fullName)}
+										<Select.Item value={r.fullName}>{r.fullName}</Select.Item>
+									{/each}
+								{/if}
+							</Select.Content>
+						</Select.Root>
+						{#if repos?.kind === 'ready' && repos.manageUrl}
+							<span class="type-label">
+								Missing one?
+								<a
+									href={repos.manageUrl}
+									target="_blank"
+									rel="noreferrer"
+									class="underline underline-offset-4"
+								>
+									Change the app's repository access
+								</a>
+							</span>
+						{/if}
+					</div>
+					<div class="flex flex-col gap-2">
+						<Label for="branch">Branch</Label>
+						<Input id="branch" class="type-mono" bind:value={branch} />
+					</div>
 				</div>
-				<div class="flex flex-col gap-2">
-					<Label for="branch">Branch</Label>
-					<Input id="branch" class="type-mono" bind:value={branch} />
-				</div>
-			</div>
+			{/if}
 		{:else}
 			<div class="flex flex-col gap-2">
 				<Label for="folder">Project folder</Label>
@@ -344,25 +428,32 @@
 							Detected
 						</Badge>{/if}
 				</Label>
-				<Input id="port" class="type-mono" inputmode="numeric" pattern="[0-9]*" bind:value={port} />
+				<Input
+					id="port"
+					class="type-mono"
+					inputmode="numeric"
+					pattern="[0-9]*"
+					placeholder={source === 'git' ? yokipackPort : ''}
+					bind:value={port}
+				/>
 				<span class="type-label">The port the app listens on.</span>
 			</div>
 		</div>
 
 		{#if source === 'git'}
 			<p class="text-muted-foreground">
-				Yōkify detects the rest (image, install, build and run) and shows it on the Build tab before
-				the first deploy finishes.
+				Yōkify downloads the branch's newest commit and builds it with the repository's own
+				Containerfile or Dockerfile, or with what Yōkipack detects.
 			</p>
 		{/if}
 		<div class="flex gap-2">
 			<Button type="submit" disabled={creating || detecting}>
-				{creating ? (source === 'folder' ? 'Building…' : 'Deploying…') : 'Deploy'}
+				{creating ? (source === 'image' ? 'Deploying…' : 'Building…') : 'Deploy'}
 			</Button>
 			<Button variant="outline" href="/">Cancel</Button>
 		</div>
 	</form>
-	{#if source === 'folder'}
+	{#if source !== 'image'}
 		<section class="flex min-w-0 flex-col gap-2 xl:sticky xl:top-6" bind:this={logBox}>
 			<h2 class="type-label tracking-wider uppercase">Build log</h2>
 			{#if buildLog.length}

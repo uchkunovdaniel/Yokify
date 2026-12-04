@@ -1,4 +1,5 @@
 import { api } from '#lib/api.js';
+import { streamBuild } from '#lib/folder.js';
 
 /** The GitHub connection, as GET /api/github sends it. */
 export interface GitHubState {
@@ -18,4 +19,29 @@ export function getGitHub(f: typeof fetch) {
 /** Uninstalls the app and forgets it. The answer's appUrl is where to delete the app itself. */
 export function disconnectGitHub(f: typeof fetch) {
 	return api<GitHubState>(f, '/github', { method: 'DELETE' });
+}
+
+/** A repository the GitHub App can read, as GET /api/github/repositories sends it. */
+export interface Repository {
+	fullName: string; // owner/name
+	defaultBranch: string;
+	private: boolean;
+}
+
+export function getRepositories(f: typeof fetch) {
+	return api<Repository[]>(f, '/github/repositories');
+}
+
+/** Deploys a branch's newest commit, passing each line of the build to onLog. Returns the new container's ID. */
+export function deployRepository(
+	f: typeof fetch,
+	req: { repo: string; branch: string; name: string; port: number },
+	onLog: (line: string) => void
+) {
+	return streamBuild(
+		f,
+		'/functions/git',
+		{ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req) },
+		onLog
+	);
 }
