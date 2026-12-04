@@ -46,6 +46,7 @@ func (s *Server) startDeployment(ctx context.Context, name, source, image string
 // images no longer kept. It still saves when the browser has gone away,
 // and only logs a failure to save, since the deploy itself is over either way.
 func (s *Server) finishDeployment(ctx context.Context, id int64, name string, deployErr error, output string) {
+	defer s.running.Delete(id) // the saved log takes over
 	ctx = context.WithoutCancel(ctx)
 	result, imageID := store.Success, ""
 	if deployErr != nil {
@@ -90,7 +91,7 @@ func (s *Server) GetDeployments(w http.ResponseWriter, r *http.Request) {
 
 // GetDeployment get-deployment
 // @Summary get-deployment
-// @Description one deployment with its build log
+// @Description one deployment with its build log, so far while it still builds
 // @Tags Server
 // @Param id path int true "id"
 // @Router /api/deployments/{id} [GET]
@@ -108,6 +109,9 @@ func (s *Server) GetDeployment(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if out, ok := s.runningOutput(id); ok && d.Result == store.Building {
+		d.Log = out
 	}
 	writeJSON(w, d, nil)
 }

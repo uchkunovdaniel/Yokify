@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"Yokify/ui"
@@ -51,6 +52,7 @@ type Server struct {
 	router proxy.Router // gives each function an address that outlives its containers
 
 	readyTimeout time.Duration // how long a new version has to answer before a deploy fails
+	running      sync.Map      // deployment ID → output of the deploys still running
 }
 
 // New creates a new server instance with the given runtime, database and router.
@@ -145,8 +147,9 @@ func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, req createC
 	// The deploy goes on if the browser leaves halfway; its log is kept with
 	// the deployment.
 	ctx := context.WithoutCancel(r.Context())
-	var output strings.Builder
-	logf := func(line string) { output.WriteString(line + "\n") }
+	output := &deployLog{}
+	s.follow(deployment, output)
+	logf := output.Log
 	var response types.ContainerCreateResponse
 	if pull && !strings.HasPrefix(req.Image, "localhost/") {
 		// Images built on this machine aren't in any registry; they're used as they are.
@@ -167,7 +170,7 @@ func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, req createC
 	} else {
 		logf("Created " + req.Name + " from " + req.Image)
 	}
-	s.finishDeployment(ctx, deployment, req.Name, err, output.String())
+	s.finishDeployment(ctx, deployment, req.Name, err, output.Output())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
