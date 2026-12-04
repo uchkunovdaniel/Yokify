@@ -54,8 +54,8 @@ func (e *Error) Error() string {
 
 // Manifest describes the app Yōkify asks GitHub to create. base is where
 // GitHub sends the browser back, such as http://127.0.0.1:8080. The app reads
-// repository contents and is subscribed to pushes, with its webhook off until
-// Yōkify has a public URL.
+// repository contents. It has no webhook: GitHub only takes one on a public
+// URL, so Yōkify checks for pushes itself until it has one.
 func Manifest(name, base string) ([]byte, error) {
 	return json.Marshal(map[string]any{
 		"name":         name,
@@ -67,8 +67,6 @@ func Manifest(name, base string) ([]byte, error) {
 			"contents": "read",
 			"metadata": "read",
 		},
-		"default_events":  []string{"push"},
-		"hook_attributes": map[string]any{"url": base + "/api/github/webhook", "active": false},
 	})
 }
 
