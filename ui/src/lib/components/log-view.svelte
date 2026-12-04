@@ -18,7 +18,7 @@
 >
 	{#each lines as l, i (i)}
 		<div class="flex gap-4 {wrap ? 'whitespace-pre-wrap' : 'whitespace-pre'}">
-			<time class="shrink-0 text-ink-3">{l.t}</time>
+			{#if l.t}<time class="shrink-0 text-ink-3">{l.t}</time>{/if}
 			<span class="w-10 shrink-0 uppercase {levelClass[l.level]}">{l.level}</span>
 			<span
 				class={[

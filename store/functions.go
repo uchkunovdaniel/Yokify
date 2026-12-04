@@ -53,6 +53,27 @@ func (s *Store) ListFunctions(ctx context.Context) ([]Function, error) {
 	return list, nil
 }
 
+// DeleteFunction deletes the function with this name and, with it, its
+// deployments, and returns how many deployments went. ErrNotFound if there
+// is no such function.
+func (s *Store) DeleteFunction(ctx context.Context, name string) (int64, error) {
+	var deployments int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(d.id) FROM functions f LEFT JOIN deployments d ON d.function_id = f.id
+		 WHERE f.name = ? GROUP BY f.id`, name).Scan(&deployments)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("delete function %s: %w", name, err)
+	}
+	// The deployments go with it: ON DELETE CASCADE.
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM functions WHERE name = ?`, name); err != nil {
+		return 0, fmt.Errorf("delete function %s: %w", name, err)
+	}
+	return deployments, nil
+}
+
 // GetFunction returns the function with this name, or ErrNotFound.
 func (s *Store) GetFunction(ctx context.Context, name string) (Function, error) {
 	var f Function

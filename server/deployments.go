@@ -42,9 +42,11 @@ func (s *Server) startDeployment(ctx context.Context, name, source, image string
 
 // finishDeployment records how a deploy of the named function ended and its
 // output. A successful one also records the image its container runs, so a
-// rollback can return to it. It still saves when the browser has gone away,
+// rollback can return to it, and with the "last" rollback setting removes the
+// images no longer kept. It still saves when the browser has gone away,
 // and only logs a failure to save, since the deploy itself is over either way.
 func (s *Server) finishDeployment(ctx context.Context, id int64, name string, deployErr error, output string) {
+	defer s.running.Delete(id) // the saved log takes over
 	ctx = context.WithoutCancel(ctx)
 	result, imageID := store.Success, ""
 	if deployErr != nil {
@@ -53,6 +55,9 @@ func (s *Server) finishDeployment(ctx context.Context, id int64, name string, de
 		log.Printf("image of deployment %d: %v", id, err)
 	} else {
 		imageID = running
+		if line := s.pruneImages(ctx, name); line != "" {
+			output += line + "\n"
+		}
 	}
 	if err := s.db.FinishDeployment(ctx, id, result, imageID, output); err != nil {
 		log.Printf("save deployment %d: %v", id, err)
@@ -86,7 +91,7 @@ func (s *Server) GetDeployments(w http.ResponseWriter, r *http.Request) {
 
 // GetDeployment get-deployment
 // @Summary get-deployment
-// @Description one deployment with its build log
+// @Description one deployment with its build log, so far while it still builds
 // @Tags Server
 // @Param id path int true "id"
 // @Router /api/deployments/{id} [GET]
@@ -105,6 +110,9 @@ func (s *Server) GetDeployment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if out, ok := s.runningOutput(id); ok && d.Result == store.Building {
+		d.Log = out
+	}
 	writeJSON(w, d, nil)
 }
 
@@ -114,9 +122,10 @@ type functionResponse struct {
 	Source   string          `json:"source"`
 	Settings json.RawMessage `json:"settings"` // what the last deploy used
 
-	// The deployment a rollback would return to, if any. Only GET
-	// /api/functions/{name} fills it in.
-	Previous *store.Deployment `json:"previous,omitempty"`
+	// Where the function stands for a rollback. Only GET
+	// /api/functions/{name} fills these in.
+	Live       int64   `json:"live,omitempty"`       // the deployment running now
+	RollbackTo []int64 `json:"rollbackTo,omitempty"` // the deployments it can return to, newest first
 }
 
 // GetFunctions get-functions
@@ -135,7 +144,8 @@ func (s *Server) GetFunctions(w http.ResponseWriter, r *http.Request) {
 
 // GetFunction get-function
 // @Summary get-function
-// @Description A function's source, the settings of its last deploy and the deployment a rollback would return to.
+// @Description A function's source, the settings of its last deploy, the deployment running now and those
+// @Description a rollback can return to.
 // @Tags Server
 // @Param name path string true "function name"
 // @Router /api/functions/{name} [GET]
@@ -150,8 +160,13 @@ func (s *Server) GetFunction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := functionResponse{Name: fn.Name, Source: fn.Source, Settings: json.RawMessage(fn.Settings)}
-	if previous, err := s.previousDeployment(r.Context(), fn.Name); err == nil {
-		response.Previous = &previous
+	if choice, err := s.rollbackChoice(r.Context(), fn.Name); err != nil {
+		log.Printf("rollback choice of %s: %v", fn.Name, err)
+	} else {
+		response.Live = choice.live
+		for _, d := range choice.targets {
+			response.RollbackTo = append(response.RollbackTo, d.ID)
+		}
 	}
 	writeJSON(w, response, nil)
 }

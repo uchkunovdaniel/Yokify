@@ -36,6 +36,13 @@ func main() {
 	}
 	defer func() { _ = db.Close() }()
 	log.Printf("database: %s", dbPath)
+	unfinished, err := db.FailUnfinished(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if unfinished > 0 {
+		log.Printf("marked %d unfinished deployment(s) as failed", unfinished)
+	}
 
 	router := proxy.NewBuiltin()
 	api := server.New(pm, db, router)

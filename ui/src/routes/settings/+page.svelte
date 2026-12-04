@@ -10,6 +10,10 @@
 	import PageHeader from '#lib/components/page-header.svelte';
 	import ThemeSwitcher from '#lib/components/theme-switcher.svelte';
 	import { page } from '$app/state';
+	import { saveSettings, type Rollback } from '#lib/settings.js';
+
+	// settings and error come from +page.ts (GET /api/settings).
+	let { data } = $props();
 
 	let engineChoice = $state('podman');
 
@@ -21,7 +25,42 @@
 		{ name: 'Bitbucket', account: '', repos: 0, connected: false }
 	]);
 
-	const sections = ['Engine', 'Git', 'Defaults', 'Users', 'Updates'];
+	const sections = ['Engine', 'Git', 'Defaults', 'Rollback', 'Users', 'Updates'];
+
+	const rollbackChoices: { v: Rollback; t: string; d: string }[] = [
+		{
+			v: 'last',
+			t: 'Only the last version',
+			d: "Keeps the previous version's image and removes older ones after each deploy."
+		},
+		{
+			v: 'every',
+			t: 'Every deployment',
+			d: "Keeps each deployment's image, so you can return to any of them. Uses more disk."
+		}
+	];
+	let rollback = $derived(data.settings?.rollback);
+	let savingRollback = $state(false);
+
+	async function saveRollback(value: string) {
+		const before = rollback;
+		rollback = value as Rollback;
+		savingRollback = true;
+		try {
+			await saveSettings(fetch, { rollback: value as Rollback });
+			toast('Saved rollback setting', {
+				description:
+					value === 'last'
+						? 'Older images are removed at the next deploy of each function.'
+						: undefined
+			});
+		} catch (e) {
+			rollback = before;
+			toast.error((e as Error).message);
+		} finally {
+			savingRollback = false;
+		}
+	}
 
 	const active = $derived(page.url.hash || `#${sections[0].toLowerCase()}`);
 </script>
@@ -160,5 +199,42 @@
 			</div>
 			<div><Button type="submit">Save</Button></div>
 		</form>
+
+		<Separator />
+
+		<section id="rollback" class="flex flex-col gap-4">
+			<div>
+				<h2 class="type-heading">Rollback</h2>
+				<p class="mt-1 text-muted-foreground">
+					Which earlier versions of a function you can roll back to. Applies to every function.
+				</p>
+			</div>
+			{#if rollback}
+				<RadioGroup.Root
+					value={rollback}
+					onValueChange={saveRollback}
+					disabled={savingRollback}
+					class="grid gap-3 sm:grid-cols-2"
+				>
+					{#each rollbackChoices as o (o.v)}
+						<Label
+							for="rollback-{o.v}"
+							class="flex cursor-pointer items-start gap-3 rounded-xl border p-4 has-[[data-state=checked]]:border-teal has-[[data-state=checked]]:bg-teal-tint"
+						>
+							<RadioGroup.Item value={o.v} id="rollback-{o.v}" class="mt-0.5" />
+							<span class="flex flex-col gap-1">
+								<span class="flex items-center gap-2 font-medium">
+									{o.t}
+									{#if o.v === 'last'}<Badge variant="secondary">Default</Badge>{/if}
+								</span>
+								<span class="font-normal text-muted-foreground">{o.d}</span>
+							</span>
+						</Label>
+					{/each}
+				</RadioGroup.Root>
+			{:else}
+				<p class="text-muted-foreground">Can't load the setting: {data.error}</p>
+			{/if}
+		</section>
 	</div>
 </div>

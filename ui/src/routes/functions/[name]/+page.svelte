@@ -43,6 +43,14 @@
 	}
 
 	let deploying = $state(false);
+
+	// While a deploy runs, refresh the page every 2 seconds, so the deployment
+	// shows up in the history with its Build log to follow.
+	$effect(() => {
+		if (!deploying) return;
+		const timer = setInterval(() => invalidate('app:containers'), 2000);
+		return () => clearInterval(timer);
+	});
 	let folderPicker = $state<HTMLInputElement>();
 
 	// Deploys the function again the way it was last deployed. A folder can't be
@@ -68,14 +76,19 @@
 		void deployAgain(() => buildFolder(fetch, body, () => {}));
 	}
 
-	// Deploys the version before the one running again, with the function's
-	// current settings. The running version keeps serving if it doesn't come up.
-	function rollBack() {
-		if (!fn || !data.saved?.previous) return;
-		void deployAgain(
-			() => api(fetch, `/functions/${encodeURIComponent(fn.name)}/rollback`, { method: 'POST' }),
-			{ doing: 'Rolling back', done: 'Rolled back' }
-		);
+	// The deployments Roll back can return to, newest first.
+	const rollbackTo = $derived(data.saved?.rollbackTo ?? []);
+
+	// Deploys an earlier version again, with the function's current settings:
+	// the deployment given, or else the newest one there is. The running
+	// version keeps serving if it doesn't come up.
+	function rollBack(deployment = rollbackTo[0]) {
+		if (!fn || deployment === undefined) return;
+		const path = `/functions/${encodeURIComponent(fn.name)}/rollback?deployment=${deployment}`;
+		void deployAgain(() => api(fetch, path, { method: 'POST' }), {
+			doing: 'Rolling back',
+			done: 'Rolled back'
+		});
 	}
 
 	async function deployAgain(
@@ -98,12 +111,26 @@
 
 	let removing = $state(false);
 
+	const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+
+	// A function Yōkify deployed goes with its history and kept images. A
+	// container made outside Yōkify only loses the container.
 	async function remove() {
 		if (!fn) return;
 		removing = true;
 		try {
-			await api(fetch, `/containers/${fn.id}`, { method: 'DELETE' });
-			toast(`Removed ${fn.name}`);
+			if (data.saved) {
+				const path = `/functions/${encodeURIComponent(fn.name)}`;
+				const gone = await api<{ deployments: number; images: number }>(fetch, path, {
+					method: 'DELETE'
+				});
+				toast(`Removed ${fn.name}`, {
+					description: `Deleted ${count(gone.deployments, 'deployment')} and ${count(gone.images, 'image')}.`
+				});
+			} else {
+				await api(fetch, `/containers/${fn.id}`, { method: 'DELETE' });
+				toast(`Removed ${fn.name}`);
+			}
 			await goto('/');
 		} catch (e) {
 			toast.error((e as Error).message);
@@ -178,16 +205,20 @@
 			>
 				{fn.status === 'Running' ? 'Stop' : 'Start'}
 			</Button>
-			{#if data.saved?.previous}
+			<!-- A disabled button gets no pointer events, so the span shows why. -->
+			<span
+				title={rollbackTo.length
+					? `Return to deployment #${rollbackTo[0]}`
+					: 'There is no earlier version to roll back to'}
+			>
 				<Button
 					variant="outline"
-					disabled={deploying}
-					title="Deploy deployment #{data.saved.previous.id} again"
-					onclick={rollBack}
+					disabled={deploying || !rollbackTo.length}
+					onclick={() => rollBack()}
 				>
 					Roll back
 				</Button>
-			{/if}
+			</span>
 			<Button
 				disabled={deploying || !data.saved}
 				title={data.saved ? undefined : 'Yōkify has no record of deploying this function'}
@@ -275,7 +306,9 @@
 					<div>
 						<h3 class="type-heading">Remove function</h3>
 						<p class="mt-1 max-w-[52ch] text-muted-foreground">
-							Stops and deletes the container. The image stays, so you can deploy it again.
+							{data.saved
+								? 'Stops and deletes the container, its deployment history and the images kept to roll back to.'
+								: 'Stops and deletes the container. The image stays, so you can deploy it again.'}
 						</p>
 					</div>
 					<AlertDialog.Root>
@@ -288,8 +321,14 @@
 							<AlertDialog.Header>
 								<AlertDialog.Title>Remove {fn.name}?</AlertDialog.Title>
 								<AlertDialog.Description>
-									The container is stopped and deleted. This can't be undone. The image
-									<span class="type-mono" style="word-break: break-all">{fn.image}</span> stays.
+									{#if data.saved}
+										The container is stopped and deleted, with its deployment history and the images
+										kept to roll back to. This can't be undone. Tagged images such as
+										<span class="type-mono" style="word-break: break-all">{fn.image}</span> stay.
+									{:else}
+										The container is stopped and deleted. This can't be undone. The image
+										<span class="type-mono" style="word-break: break-all">{fn.image}</span> stays.
+									{/if}
 								</AlertDialog.Description>
 							</AlertDialog.Header>
 							<AlertDialog.Footer>
@@ -311,10 +350,30 @@
 							<Table.Row class="h-12">
 								<Table.Cell class="w-28"><StatusDot status={d.result} /></Table.Cell>
 								<Table.Cell class="w-full max-w-0">
-									<div class="type-mono truncate text-muted-foreground">{d.image || d.source}</div>
-									<div class="type-label">{d.when} · {d.duration}</div>
+									<div class="flex items-center gap-2">
+										<span class="type-mono min-w-0 truncate text-muted-foreground">
+											{d.image || d.source}
+										</span>
+										{#if d.id === data.saved?.live}
+											<Badge variant="secondary" class="shrink-0">Live</Badge>
+										{/if}
+									</div>
+									<div class="type-label truncate">
+										#{d.id} · {d.when} · {d.duration}{#if d.imageId}
+											· <span class="type-mono">{d.imageId.slice(0, 12)}</span>{/if}
+									</div>
 								</Table.Cell>
-								<Table.Cell class="text-right">
+								<Table.Cell class="text-right whitespace-nowrap">
+									{#if rollbackTo.includes(d.id)}
+										<Button
+											variant="ghost"
+											size="sm"
+											disabled={deploying}
+											onclick={() => rollBack(d.id)}
+										>
+											Roll back
+										</Button>
+									{/if}
 									<Button variant="ghost" size="sm" href="/deployments/{d.id}">Build log</Button>
 								</Table.Cell>
 							</Table.Row>

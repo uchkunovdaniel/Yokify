@@ -29,6 +29,7 @@ export function toDeployment(d: ApiDeployment): Deployment {
 		fn: d.function,
 		source: d.source,
 		image: d.image,
+		imageId: d.imageId ?? '',
 		when: ago(d.startedAt),
 		duration: duration(d.startedAt, d.finishedAt),
 		result: results[d.result]
@@ -51,16 +52,15 @@ export interface SavedFunction {
 	name: string;
 	source: 'image' | 'folder' | 'git';
 	settings: { image?: string; port?: number; plan?: unknown; address?: string };
-	previous?: ApiDeployment; // the deployment Roll back returns to
+	live?: number; // the deployment running now
+	rollbackTo?: number[]; // the deployments Roll back can return to, newest first
 }
 
-/** Each function's saved address, by name. The list still works without them. */
+/** Every function Yōkify deployed, with its saved address ("" if none). The list still works without them. */
 export async function savedAddresses(f: typeof fetch): Promise<Map<string, string>> {
 	try {
 		const list = (await api<SavedFunction[] | null>(f, '/functions')) ?? [];
-		return new Map(
-			list.flatMap((fn) => (fn.settings.address ? [[fn.name, fn.settings.address]] : []))
-		);
+		return new Map(list.map((fn) => [fn.name, fn.settings.address ?? '']));
 	} catch {
 		return new Map();
 	}

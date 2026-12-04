@@ -80,6 +80,7 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 	// its log is kept with the deployment.
 	ctx := context.WithoutCancel(r.Context())
 	stream := newBuildStream(w)
+	s.follow(deployment, stream)
 	stream.Log(fmt.Sprintf("Building %s from %s", name, file))
 	var response types.ContainerCreateResponse
 	img, err := s.rt.CreateImage(ctx, dir, name,
