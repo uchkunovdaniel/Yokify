@@ -23,3 +23,12 @@ type Router interface {
 	// an error.
 	Remove(ctx context.Context, function string) error
 }
+
+// Counter is a Router that counts the requests it sends on. The built-in
+// router is one; a router that hands the traffic to another program, such as
+// nginx, may not be.
+type Counter interface {
+	// TakeRequests returns how many requests each function got since the
+	// last call, leaving out those with none, and counts from zero again.
+	TakeRequests() map[string]int64
+}

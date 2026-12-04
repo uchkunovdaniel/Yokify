@@ -47,6 +47,7 @@ func main() {
 	router := proxy.NewBuiltin()
 	api := server.New(pm, db, router)
 	api.RestoreRoutes(ctx)
+	go api.CountRequests(ctx)
 	srv := &http.Server{Addr: "127.0.0.1:8080", Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
@@ -58,4 +59,5 @@ func main() {
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
 	_ = router.Close(shutdownCtx)
+	api.SaveRequests(shutdownCtx) // the requests counted since the last save
 }
