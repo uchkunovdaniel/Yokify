@@ -39,6 +39,19 @@ func (s *Store) FinishDeployment(ctx context.Context, id int64, result, imageID,
 	return nil
 }
 
+// FailUnfinished marks every deployment still building as failed, with a
+// line saying why, and returns how many there were. A deploy still building
+// when Yōkify starts was cut off when it last stopped, and never finishes.
+func (s *Store) FailUnfinished(ctx context.Context) (int64, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE deployments SET result = ?, finished_at = ?, log = log || ? WHERE result = ?`,
+		Failed, now(), "Yōkify stopped before this deploy finished\n", Building)
+	if err != nil {
+		return 0, fmt.Errorf("fail unfinished deployments: %w", err)
+	}
+	return res.RowsAffected()
+}
+
 // timeFormat is how times are stored: RFC 3339 in UTC with a fixed number of
 // digits, so sorting the text sorts by time.
 const timeFormat = "2006-01-02T15:04:05.000Z"
