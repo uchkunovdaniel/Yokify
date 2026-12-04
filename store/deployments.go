@@ -105,25 +105,5 @@ func (s *Store) GetDeployment(ctx context.Context, id int64) (Deployment, error)
 	return d, nil
 }
 
-// LastDeploymentNotOf returns the function's newest successful deployment
-// whose image isn't imageID, without its log, or ErrNotFound.
-func (s *Store) LastDeploymentNotOf(ctx context.Context, function, imageID string) (Deployment, error) {
-	var d Deployment
-	err := s.db.QueryRowContext(ctx,
-		`SELECT d.id, f.name, f.source, d.image, d.image_id, d.started_at, d.finished_at, d.result
-		 FROM deployments d JOIN functions f ON f.id = d.function_id
-		 WHERE f.name = ? AND d.result = 'success' AND d.image_id != '' AND d.image_id != ?
-		 ORDER BY d.started_at DESC, d.id DESC
-		 LIMIT 1`, function, imageID).
-		Scan(&d.ID, &d.Function, &d.Source, &d.Image, &d.ImageID, &d.StartedAt, &d.FinishedAt, &d.Result)
-	if errors.Is(err, sql.ErrNoRows) {
-		return d, ErrNotFound
-	}
-	if err != nil {
-		return d, fmt.Errorf("last deployment of %s: %w", function, err)
-	}
-	return d, nil
-}
-
 // ErrNotFound means the row asked for doesn't exist.
 var ErrNotFound = errors.New("not found")
