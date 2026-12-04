@@ -215,6 +215,27 @@ const docTemplate = `{
                 "responses": {}
             }
         },
+        "/api/functions/git": {
+            "post": {
+                "description": "Downloads the newest commit of a GitHub branch, builds it and deploys it, streaming the build like\n/api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan\nYōkipack detects, which is saved with the function.",
+                "tags": [
+                    "GitHub"
+                ],
+                "summary": "deploy-repository",
+                "parameters": [
+                    {
+                        "description": "repository, branch, function name and port",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.gitDeployRequest"
+                        }
+                    }
+                ],
+                "responses": {}
+            }
+        },
         "/api/functions/{name}": {
             "get": {
                 "description": "A function's source, the settings of its last deploy, its requests in the last 24 hours, the\ndeployment running now and those a rollback can return to.",
@@ -380,6 +401,16 @@ const docTemplate = `{
                 "responses": {}
             }
         },
+        "/api/github/repositories": {
+            "get": {
+                "description": "The GitHub repositories Yōkify can read, by name, with their default branch.",
+                "tags": [
+                    "GitHub"
+                ],
+                "summary": "get-repositories",
+                "responses": {}
+            }
+        },
         "/api/images": {
             "get": {
                 "description": "get-images",
@@ -542,6 +573,25 @@ const docTemplate = `{
                 },
                 "start": {
                     "type": "boolean"
+                }
+            }
+        },
+        "server.gitDeployRequest": {
+            "type": "object",
+            "properties": {
+                "branch": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "port": {
+                    "description": "the port the app listens on, 0 for none",
+                    "type": "integer"
+                },
+                "repo": {
+                    "description": "owner/name",
+                    "type": "string"
                 }
             }
         },

@@ -20,8 +20,12 @@ type functionSettings struct {
 	Image string               `json:"image,omitempty"` // image functions
 	Ports []podman.PortMapping `json:"ports,omitempty"` // image functions
 	Env   map[string]string    `json:"env,omitempty"`   // image functions
-	Port  int                  `json:"port,omitempty"`  // folder functions: the port the app listens on
-	Plan  json.RawMessage      `json:"plan,omitempty"`  // folder functions without their own Containerfile
+	Port  int                  `json:"port,omitempty"`  // folder and git functions: the port the app listens on
+	Plan  json.RawMessage      `json:"plan,omitempty"`  // folder and git functions without their own Containerfile
+
+	Repo           string `json:"repo,omitempty"`           // git functions: owner/name on GitHub
+	Branch         string `json:"branch,omitempty"`         // git functions
+	RedeployOnPush *bool  `json:"redeployOnPush,omitempty"` // git functions: deploy each new commit on the branch
 
 	Address string `json:"address,omitempty"` // where the function is reached, kept across deploys
 }

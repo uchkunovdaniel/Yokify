@@ -35,6 +35,19 @@ definitions:
     required:
     - image
     type: object
+  server.gitDeployRequest:
+    properties:
+      branch:
+        type: string
+      name:
+        type: string
+      port:
+        description: the port the app listens on, 0 for none
+        type: integer
+      repo:
+        description: owner/name
+        type: string
+    type: object
   server.renderRequest:
     type: object
   store.Settings:
@@ -255,6 +268,23 @@ paths:
       summary: rollback-function
       tags:
       - Server
+  /api/functions/git:
+    post:
+      description: |-
+        Downloads the newest commit of a GitHub branch, builds it and deploys it, streaming the build like
+        /api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan
+        Yōkipack detects, which is saved with the function.
+      parameters:
+      - description: repository, branch, function name and port
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/server.gitDeployRequest'
+      responses: {}
+      summary: deploy-repository
+      tags:
+      - GitHub
   /api/github:
     delete:
       description: |-
@@ -322,6 +352,14 @@ paths:
         type: string
       responses: {}
       summary: github-created
+      tags:
+      - GitHub
+  /api/github/repositories:
+    get:
+      description: The GitHub repositories Yōkify can read, by name, with their default
+        branch.
+      responses: {}
+      summary: get-repositories
       tags:
       - GitHub
   /api/images:
