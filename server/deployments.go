@@ -27,9 +27,11 @@ type functionSettings struct {
 }
 
 // startDeployment records that a deploy of the named function has begun,
-// with the settings it uses, creating the function on its first deploy.
-// image is empty when it is not known yet.
-func (s *Server) startDeployment(ctx context.Context, name, source, image string, settings functionSettings) (int64, error) {
+// with the settings it uses and what started it, creating the function on
+// its first deploy. image is empty when it is not known yet.
+func (s *Server) startDeployment(ctx context.Context, name, source, image string, settings functionSettings,
+	origin store.Origin,
+) (int64, error) {
 	saved, err := json.Marshal(settings)
 	if err != nil {
 		return 0, err
@@ -38,7 +40,7 @@ func (s *Server) startDeployment(ctx context.Context, name, source, image string
 	if err != nil {
 		return 0, err
 	}
-	return s.db.StartDeployment(ctx, functionID, image)
+	return s.db.StartDeployment(ctx, functionID, image, origin)
 }
 
 // finishDeployment records how a deploy of the named function ended and its

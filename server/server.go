@@ -141,7 +141,8 @@ func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, req createC
 		return
 	}
 	deployment, err := s.startDeployment(r.Context(), req.Name, "image", req.Image,
-		functionSettings{Image: req.Image, Ports: req.Ports, Env: req.Env, Address: address})
+		functionSettings{Image: req.Image, Ports: req.Ports, Env: req.Env, Address: address},
+		store.Origin{Trigger: store.TriggerManual})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

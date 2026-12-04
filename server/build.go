@@ -12,6 +12,7 @@ import (
 	"strconv"
 
 	"Yokify/podman"
+	"Yokify/store"
 
 	"github.com/uchkunovdaniel/yokipack"
 	"go.podman.io/podman/v6/pkg/domain/entities/types"
@@ -69,7 +70,7 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	deployment, err := s.startDeployment(r.Context(), name, "folder", "", settings)
+	deployment, err := s.startDeployment(r.Context(), name, "folder", "", settings, store.Origin{Trigger: store.TriggerManual})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
