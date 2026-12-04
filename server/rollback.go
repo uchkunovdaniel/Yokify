@@ -166,15 +166,7 @@ func (s *Server) pruneImages(ctx context.Context, name string) string {
 		log.Printf("prune images of %s: %v", name, err)
 		return ""
 	}
-	removed := 0
-	for _, id := range remove {
-		// One at a time, so an image still in use doesn't stop the rest.
-		if err := s.rt.RemoveImages(ctx, []string{id}); err != nil {
-			log.Printf("prune images of %s: %v", name, err)
-			continue
-		}
-		removed++
-	}
+	removed := s.dropImages(ctx, remove, "prune images of "+name)
 	if removed == 0 {
 		return ""
 	}
@@ -187,6 +179,17 @@ func (s *Server) unkeptImages(ctx context.Context, name string) ([]string, error
 	if err != nil {
 		return nil, err
 	}
+	keep := map[string]bool{choice.running: true}
+	for _, d := range choice.targets {
+		keep[d.ImageID] = true
+	}
+	return s.droppableImages(ctx, name, keep)
+}
+
+// droppableImages lists the untagged images of the function's deployments
+// that Podman still has, leaving out those in keep and those another function
+// deployed.
+func (s *Server) droppableImages(ctx context.Context, name string, keep map[string]bool) ([]string, error) {
 	images, err := s.imageTags(ctx)
 	if err != nil {
 		return nil, err
@@ -194,10 +197,6 @@ func (s *Server) unkeptImages(ctx context.Context, name string) ([]string, error
 	all, err := s.db.ListDeployments(ctx, "", maxHistory)
 	if err != nil {
 		return nil, err
-	}
-	keep := map[string]bool{choice.running: true}
-	for _, d := range choice.targets {
-		keep[d.ImageID] = true
 	}
 	for _, d := range all {
 		if d.Function != name {
@@ -213,6 +212,20 @@ func (s *Server) unkeptImages(ctx context.Context, name string) ([]string, error
 		}
 	}
 	return remove, nil
+}
+
+// dropImages removes images one at a time, so one still in use doesn't stop
+// the rest, and returns how many went. job names the work in the log.
+func (s *Server) dropImages(ctx context.Context, ids []string, job string) int {
+	removed := 0
+	for _, id := range ids {
+		if err := s.rt.RemoveImages(ctx, []string{id}); err != nil {
+			log.Printf("%s: %v", job, err)
+			continue
+		}
+		removed++
+	}
+	return removed
 }
 
 // imageTags returns the tags of every image Podman has, by image ID.

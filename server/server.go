@@ -219,6 +219,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/deployments/{id}", s.GetDeployment)
 	mux.HandleFunc("GET /api/functions", s.GetFunctions)
 	mux.HandleFunc("GET /api/functions/{name}", s.GetFunction)
+	mux.HandleFunc("DELETE /api/functions/{name}", s.RemoveFunction)
 	mux.HandleFunc("POST /api/functions/{name}/deploy", s.RedeployFunction)
 	mux.HandleFunc("POST /api/functions/{name}/rollback", s.RollbackFunction)
 	mux.HandleFunc("GET /api/settings", s.GetSettings)
