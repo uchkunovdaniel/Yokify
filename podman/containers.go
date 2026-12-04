@@ -1,11 +1,16 @@
 package podman
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 
 	nettypes "go.podman.io/common/libnetwork/types"
+	"go.podman.io/podman/v6/libpod/define"
 	"go.podman.io/podman/v6/pkg/bindings/containers"
 	"go.podman.io/podman/v6/pkg/domain/entities/types"
 	"go.podman.io/podman/v6/pkg/specgen"
@@ -129,4 +134,74 @@ func (connection *Connection) CreateContainerFromFile(ctx context.Context, proje
 		return types.ContainerCreateResponse{}, err
 	}
 	return connection.CreateContainerFromImage(ctx, img.ID, containerOptions)
+}
+
+// ContainerState is what a container is doing now.
+type ContainerState struct {
+	Running  bool
+	ExitCode int32
+	Error    string        // why it stopped, when Podman knows
+	Ports    []PortMapping // published ports, with the host port Podman picked
+}
+
+// InspectContainer reports whether a container is running and which host
+// ports it was given.
+func (connection *Connection) InspectContainer(ctx context.Context, container string) (ContainerState, error) {
+	ctx, done := connection.call(ctx)
+	defer done()
+
+	data, err := containers.Inspect(ctx, container, nil)
+	if err != nil {
+		return ContainerState{}, fmt.Errorf("inspect container %s: %w", container, err)
+	}
+	var state ContainerState
+	if data.State != nil {
+		state.Running = data.State.Running
+		state.ExitCode = data.State.ExitCode
+		state.Error = data.State.Error
+	}
+	if data.NetworkSettings != nil {
+		state.Ports = publishedPorts(data.NetworkSettings.Ports)
+	}
+	return state, nil
+}
+
+// publishedPorts turns Podman's "80/tcp" -> host bindings map into port
+// mappings, sorted by container port.
+func publishedPorts(ports map[string][]define.InspectHostPort) []PortMapping {
+	var list []PortMapping
+	for key, bindings := range ports {
+		port, protocol, _ := strings.Cut(key, "/")
+		containerPort, err := strconv.ParseUint(port, 10, 16)
+		if err != nil {
+			continue
+		}
+		for _, b := range bindings {
+			hostPort, err := strconv.ParseUint(b.HostPort, 10, 16)
+			if err != nil {
+				continue
+			}
+			list = append(list, PortMapping{
+				HostIP:        b.HostIP,
+				HostPort:      uint16(hostPort),
+				ContainerPort: uint16(containerPort),
+				Protocol:      protocol,
+			})
+		}
+	}
+	slices.SortFunc(list, func(a, b PortMapping) int {
+		return cmp.Or(cmp.Compare(a.ContainerPort, b.ContainerPort), cmp.Compare(a.Protocol, b.Protocol))
+	})
+	return list
+}
+
+// RenameContainer gives a container a new name.
+func (connection *Connection) RenameContainer(ctx context.Context, container string, name string) error {
+	ctx, done := connection.call(ctx)
+	defer done()
+
+	if err := containers.Rename(ctx, container, new(containers.RenameOptions).WithName(name)); err != nil {
+		return fmt.Errorf("rename container %s to %s: %w", container, name, err)
+	}
+	return nil
 }
