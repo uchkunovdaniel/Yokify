@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
+	import { toast } from 'svelte-sonner';
+	import { api } from '#lib/api.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
@@ -17,6 +19,25 @@
 		const timer = setInterval(() => invalidate('app:deployment'), 1000);
 		return () => clearInterval(timer);
 	});
+
+	// Cancel stops the deploy; the old version keeps serving. Until the
+	// deployment shows the result, the button stays busy.
+	let canceling = $state(false);
+	$effect(() => {
+		if (d?.result !== 'Building') canceling = false;
+	});
+	async function cancel() {
+		if (!d) return;
+		canceling = true;
+		try {
+			await api(fetch, `/deployments/${d.id}/cancel`, { method: 'POST' });
+			await invalidate('app:deployment');
+		} catch (e) {
+			canceling = false;
+			toast.error((e as Error).message);
+			await invalidate('app:deployment');
+		}
+	}
 
 	// Follow the newest line like a terminal, unless the reader scrolled up.
 	let logBox = $state<HTMLElement>();
@@ -52,6 +73,16 @@
 	{/snippet}
 	{#snippet actions()}
 		{#if d}
+			{#if d.result === 'Building'}
+				<Button
+					variant="outline"
+					disabled={canceling}
+					title="Stops the deploy. The running version keeps serving."
+					onclick={cancel}
+				>
+					{canceling ? 'Canceling…' : 'Cancel deploy'}
+				</Button>
+			{/if}
 			<Button variant="outline" href="/functions/{d.fn}">Open function</Button>
 		{/if}
 	{/snippet}
