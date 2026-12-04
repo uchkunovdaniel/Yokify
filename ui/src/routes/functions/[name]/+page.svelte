@@ -43,6 +43,14 @@
 	}
 
 	let deploying = $state(false);
+
+	// While a deploy runs, refresh the page every 2 seconds, so the deployment
+	// shows up in the history with its Build log to follow.
+	$effect(() => {
+		if (!deploying) return;
+		const timer = setInterval(() => invalidate('app:containers'), 2000);
+		return () => clearInterval(timer);
+	});
 	let folderPicker = $state<HTMLInputElement>();
 
 	// Deploys the function again the way it was last deployed. A folder can't be
@@ -298,7 +306,7 @@
 								<AlertDialog.Title>Remove {fn.name}?</AlertDialog.Title>
 								<AlertDialog.Description>
 									The container is stopped and deleted. This can't be undone. The image
-									<span class="type-mono" style="word-break: break-all">{fn.image}</span> stays.
+									<span class="type-mono" style="word-break: break-all">{fn.image}</span> stays.1
 								</AlertDialog.Description>
 							</AlertDialog.Header>
 							<AlertDialog.Footer>

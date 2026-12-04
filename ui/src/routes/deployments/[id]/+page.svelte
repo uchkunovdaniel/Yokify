@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { invalidate } from '$app/navigation';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
@@ -9,6 +10,26 @@
 	// deployment, its log lines and error come from +page.ts (GET /api/deployments/{id}).
 	let { data } = $props();
 	const d = $derived(data.deployment);
+
+	// While it builds, read it again every second to follow its output.
+	$effect(() => {
+		if (d?.result !== 'Building') return;
+		const timer = setInterval(() => invalidate('app:deployment'), 1000);
+		return () => clearInterval(timer);
+	});
+
+	// Follow the newest line like a terminal, unless the reader scrolled up.
+	let logBox = $state<HTMLElement>();
+	let atEnd = true;
+	function onScroll(e: Event) {
+		const el = e.target as HTMLElement;
+		atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+	}
+	$effect(() => {
+		void data.lines;
+		const el = logBox?.querySelector('[role=log]');
+		if (el && atEnd) el.scrollTop = el.scrollHeight;
+	});
 </script>
 
 <PageHeader>
@@ -45,12 +66,13 @@
 			<span class="text-muted-foreground">{d.when} · {d.duration}</span>
 		</div>
 		{#if data.lines.length}
-			<LogView lines={data.lines} wrap class="max-h-[70vh]" />
+			<!-- Scroll events don't bubble, so this listens while they go down. -->
+			<div bind:this={logBox} onscrollcapture={onScroll}>
+				<LogView lines={data.lines} wrap class="max-h-[70vh]" />
+			</div>
 		{:else}
 			<p class="text-muted-foreground">
-				{d.result === 'Building'
-					? 'Still building. Reload to see the output.'
-					: 'No output was saved.'}
+				{d.result === 'Building' ? 'Waiting for output…' : 'No output was saved.'}
 			</p>
 		{/if}
 	</section>
