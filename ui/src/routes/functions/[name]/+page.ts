@@ -7,11 +7,13 @@ export const load = async ({ fetch, params, depends }) => {
 	try {
 		const list = (await api<Container[] | null>(fetch, '/containers')) ?? [];
 		const c = list.find((c) => c.Names?.includes(params.name) || c.Id.startsWith(params.name));
-		const fn = c ? toRow(c) : null;
+		const name = c ? toRow(c).name : null;
+		const last = name ? await saved(fetch, name) : null;
+		const fn = c ? toRow(c, last?.settings.address) : null;
 		return {
 			fn,
-			history: fn ? await history(fetch, fn.name) : [],
-			saved: fn ? await saved(fetch, fn.name) : null,
+			history: name ? await history(fetch, name) : [],
+			saved: last,
 			error: null as string | null
 		};
 	} catch (e) {

@@ -6,14 +6,11 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
 	"Yokify/podman"
 	"Yokify/store"
-
-	"go.podman.io/podman/v6/pkg/domain/entities/types"
 )
 
 // functionSettings is what a function was last deployed with, kept so the
@@ -24,6 +21,8 @@ type functionSettings struct {
 	Env   map[string]string    `json:"env,omitempty"`   // image functions
 	Port  int                  `json:"port,omitempty"`  // folder functions: the port the app listens on
 	Plan  json.RawMessage      `json:"plan,omitempty"`  // folder functions without their own Containerfile
+
+	Address string `json:"address,omitempty"` // where the function is reached, kept across deploys
 }
 
 // startDeployment records that a deploy of the named function has begun,
@@ -41,15 +40,21 @@ func (s *Server) startDeployment(ctx context.Context, name, source, image string
 	return s.db.StartDeployment(ctx, functionID, image)
 }
 
-// finishDeployment records how a deploy ended and its output. It still saves
-// when the browser has gone away, and only logs a failure to save, since the
-// deploy itself is over either way.
-func (s *Server) finishDeployment(ctx context.Context, id int64, deployErr error, output string) {
-	result := store.Success
+// finishDeployment records how a deploy of the named function ended and its
+// output. A successful one also records the image its container runs, so a
+// rollback can return to it. It still saves when the browser has gone away,
+// and only logs a failure to save, since the deploy itself is over either way.
+func (s *Server) finishDeployment(ctx context.Context, id int64, name string, deployErr error, output string) {
+	ctx = context.WithoutCancel(ctx)
+	result, imageID := store.Success, ""
 	if deployErr != nil {
 		result = store.Failed
+	} else if running, err := s.containerImage(ctx, name); err != nil {
+		log.Printf("image of deployment %d: %v", id, err)
+	} else {
+		imageID = running
 	}
-	if err := s.db.FinishDeployment(context.WithoutCancel(ctx), id, result, output); err != nil {
+	if err := s.db.FinishDeployment(ctx, id, result, imageID, output); err != nil {
 		log.Printf("save deployment %d: %v", id, err)
 	}
 }
@@ -103,37 +108,34 @@ func (s *Server) GetDeployment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, d, nil)
 }
 
-// replaceContainer creates a container from image, first removing the one
-// that already has its name, so deploying a function again takes its place.
-// It says on logf when it removes one.
-func (s *Server) replaceContainer(ctx context.Context, image string, options podman.CreateContainerOptions,
-	logf func(string),
-) (types.ContainerCreateResponse, error) {
-	list, err := s.rt.GetContainers(ctx)
-	if err != nil {
-		return types.ContainerCreateResponse{}, err
-	}
-	for _, c := range list {
-		if options.Name != "" && slices.Contains(c.Names, options.Name) {
-			if err := s.rt.RemoveContainer(ctx, c.ID, true); err != nil {
-				return types.ContainerCreateResponse{}, err
-			}
-			logf("Removed the old " + options.Name + " container")
-		}
-	}
-	return s.rt.CreateContainerFromImage(ctx, image, options)
-}
-
 // functionResponse is a function as the API shows it.
 type functionResponse struct {
 	Name     string          `json:"name"`
 	Source   string          `json:"source"`
 	Settings json.RawMessage `json:"settings"` // what the last deploy used
+
+	// The deployment a rollback would return to, if any. Only GET
+	// /api/functions/{name} fills it in.
+	Previous *store.Deployment `json:"previous,omitempty"`
+}
+
+// GetFunctions get-functions
+// @Summary get-functions
+// @Description Every function Yōkify deployed, by name, with the settings of its last deploy.
+// @Tags Server
+// @Router /api/functions [GET]
+func (s *Server) GetFunctions(w http.ResponseWriter, r *http.Request) {
+	list, err := s.db.ListFunctions(r.Context())
+	functions := make([]functionResponse, 0, len(list))
+	for _, fn := range list {
+		functions = append(functions, functionResponse{Name: fn.Name, Source: fn.Source, Settings: json.RawMessage(fn.Settings)})
+	}
+	writeJSON(w, functions, err)
 }
 
 // GetFunction get-function
 // @Summary get-function
-// @Description A function's source and the settings of its last deploy.
+// @Description A function's source, the settings of its last deploy and the deployment a rollback would return to.
 // @Tags Server
 // @Param name path string true "function name"
 // @Router /api/functions/{name} [GET]
@@ -147,7 +149,11 @@ func (s *Server) GetFunction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, functionResponse{Name: fn.Name, Source: fn.Source, Settings: json.RawMessage(fn.Settings)}, nil)
+	response := functionResponse{Name: fn.Name, Source: fn.Source, Settings: json.RawMessage(fn.Settings)}
+	if previous, err := s.previousDeployment(r.Context(), fn.Name); err == nil {
+		response.Previous = &previous
+	}
+	writeJSON(w, response, nil)
 }
 
 // RedeployFunction redeploy-function

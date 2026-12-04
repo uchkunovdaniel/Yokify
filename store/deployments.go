@@ -27,11 +27,12 @@ func (s *Store) StartDeployment(ctx context.Context, functionID int64, image str
 	return res.LastInsertId()
 }
 
-// FinishDeployment records how a deploy ended and its build output.
-func (s *Store) FinishDeployment(ctx context.Context, id int64, result, log string) error {
+// FinishDeployment records how a deploy ended, the ID of the image it left
+// running ("" if it failed) and its build output.
+func (s *Store) FinishDeployment(ctx context.Context, id int64, result, imageID, log string) error {
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE deployments SET finished_at = ?, result = ?, log = ? WHERE id = ?`,
-		now(), result, log, id)
+		`UPDATE deployments SET finished_at = ?, result = ?, image_id = ?, log = ? WHERE id = ?`,
+		now(), result, imageID, log, id)
 	if err != nil {
 		return fmt.Errorf("finish deployment %d: %w", id, err)
 	}
@@ -52,6 +53,7 @@ type Deployment struct {
 	Function   string  `json:"function"`
 	Source     string  `json:"source"`
 	Image      string  `json:"image"`
+	ImageID    string  `json:"imageId,omitempty"` // the exact image, once a deploy succeeded
 	StartedAt  string  `json:"startedAt"`
 	FinishedAt *string `json:"finishedAt"` // null while building
 	Result     string  `json:"result"`
@@ -62,7 +64,7 @@ type Deployment struct {
 // those of the named function, or of every function when function is empty.
 func (s *Store) ListDeployments(ctx context.Context, function string, limit int) ([]Deployment, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT d.id, f.name, f.source, d.image, d.started_at, d.finished_at, d.result
+		`SELECT d.id, f.name, f.source, d.image, d.image_id, d.started_at, d.finished_at, d.result
 		 FROM deployments d JOIN functions f ON f.id = d.function_id
 		 WHERE ? = '' OR f.name = ?
 		 ORDER BY d.started_at DESC, d.id DESC
@@ -75,7 +77,7 @@ func (s *Store) ListDeployments(ctx context.Context, function string, limit int)
 	list := []Deployment{}
 	for rows.Next() {
 		var d Deployment
-		if err := rows.Scan(&d.ID, &d.Function, &d.Source, &d.Image, &d.StartedAt, &d.FinishedAt, &d.Result); err != nil {
+		if err := rows.Scan(&d.ID, &d.Function, &d.Source, &d.Image, &d.ImageID, &d.StartedAt, &d.FinishedAt, &d.Result); err != nil {
 			return nil, fmt.Errorf("list deployments: %w", err)
 		}
 		list = append(list, d)
@@ -90,15 +92,35 @@ func (s *Store) ListDeployments(ctx context.Context, function string, limit int)
 func (s *Store) GetDeployment(ctx context.Context, id int64) (Deployment, error) {
 	var d Deployment
 	err := s.db.QueryRowContext(ctx,
-		`SELECT d.id, f.name, f.source, d.image, d.started_at, d.finished_at, d.result, d.log
+		`SELECT d.id, f.name, f.source, d.image, d.image_id, d.started_at, d.finished_at, d.result, d.log
 		 FROM deployments d JOIN functions f ON f.id = d.function_id
 		 WHERE d.id = ?`, id).
-		Scan(&d.ID, &d.Function, &d.Source, &d.Image, &d.StartedAt, &d.FinishedAt, &d.Result, &d.Log)
+		Scan(&d.ID, &d.Function, &d.Source, &d.Image, &d.ImageID, &d.StartedAt, &d.FinishedAt, &d.Result, &d.Log)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, ErrNotFound
 	}
 	if err != nil {
 		return d, fmt.Errorf("get deployment %d: %w", id, err)
+	}
+	return d, nil
+}
+
+// LastDeploymentNotOf returns the function's newest successful deployment
+// whose image isn't imageID, without its log, or ErrNotFound.
+func (s *Store) LastDeploymentNotOf(ctx context.Context, function, imageID string) (Deployment, error) {
+	var d Deployment
+	err := s.db.QueryRowContext(ctx,
+		`SELECT d.id, f.name, f.source, d.image, d.image_id, d.started_at, d.finished_at, d.result
+		 FROM deployments d JOIN functions f ON f.id = d.function_id
+		 WHERE f.name = ? AND d.result = 'success' AND d.image_id != '' AND d.image_id != ?
+		 ORDER BY d.started_at DESC, d.id DESC
+		 LIMIT 1`, function, imageID).
+		Scan(&d.ID, &d.Function, &d.Source, &d.Image, &d.ImageID, &d.StartedAt, &d.FinishedAt, &d.Result)
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, ErrNotFound
+	}
+	if err != nil {
+		return d, fmt.Errorf("last deployment of %s: %w", function, err)
 	}
 	return d, nil
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"Yokify/podman"
+	"Yokify/proxy"
 	"Yokify/server"
 	"Yokify/store"
 )
@@ -36,7 +37,10 @@ func main() {
 	defer func() { _ = db.Close() }()
 	log.Printf("database: %s", dbPath)
 
-	srv := &http.Server{Addr: "127.0.0.1:8080", Handler: server.New(pm, db).Handler(), ReadHeaderTimeout: 5 * time.Second}
+	router := proxy.NewBuiltin()
+	api := server.New(pm, db, router)
+	api.RestoreRoutes(ctx)
+	srv := &http.Server{Addr: "127.0.0.1:8080", Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)
@@ -46,4 +50,5 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+	_ = router.Close(shutdownCtx)
 }

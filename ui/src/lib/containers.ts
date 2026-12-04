@@ -22,6 +22,15 @@ function toStatus(state: string): Status {
 	return 'Stopped';
 }
 
+// browserAddress writes a listen address the way a browser opens it:
+// ":8080", "0.0.0.0:8080" and "127.0.0.1:8080" all become "localhost:8080".
+export function browserAddress(address: string): string {
+	const i = address.lastIndexOf(':');
+	const host = address.slice(0, i);
+	const local = host === '' || host === '0.0.0.0' || host === '127.0.0.1';
+	return (local ? 'localhost' : host) + address.slice(i);
+}
+
 export function ago(iso: string): string {
 	const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
 	if (s < 60) return 'just now';
@@ -30,13 +39,16 @@ export function ago(iso: string): string {
 	return `${Math.floor(s / 86400)} d ago`;
 }
 
-export function toRow(c: Container): Row {
+// address is the function's saved address, when Yōkify deployed it. Without
+// one, the function is reached on the container's own published port.
+export function toRow(c: Container, address?: string): Row {
 	const port = c.Ports?.find((p) => p.host_port > 0);
+	const own = port ? `localhost:${port.host_port}` : null;
 	return {
 		name: c.Names?.[0] ?? c.Id.slice(0, 12),
 		status: toStatus(c.State),
 		image: c.Image,
-		address: c.State === 'running' && port ? `localhost:${port.host_port}` : null,
+		address: c.State === 'running' ? (address ? browserAddress(address) : own) : null,
 		requests24h: null,
 		lastDeploy: ago(c.Created),
 		id: c.Id

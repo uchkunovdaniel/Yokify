@@ -68,13 +68,26 @@
 		void deployAgain(() => buildFolder(fetch, body, () => {}));
 	}
 
-	async function deployAgain(run: () => Promise<unknown>) {
+	// Deploys the version before the one running again, with the function's
+	// current settings. The running version keeps serving if it doesn't come up.
+	function rollBack() {
+		if (!fn || !data.saved?.previous) return;
+		void deployAgain(
+			() => api(fetch, `/functions/${encodeURIComponent(fn.name)}/rollback`, { method: 'POST' }),
+			{ doing: 'Rolling back', done: 'Rolled back' }
+		);
+	}
+
+	async function deployAgain(
+		run: () => Promise<unknown>,
+		labels = { doing: 'Deploying', done: 'Deployed' }
+	) {
 		if (!fn) return;
 		deploying = true;
-		const id = toast.loading(`Deploying ${fn.name}…`);
+		const id = toast.loading(`${labels.doing} ${fn.name}…`);
 		try {
 			await run();
-			toast.success(`Deployed ${fn.name}`, { id });
+			toast.success(`${labels.done} ${fn.name}`, { id });
 			await invalidate('app:containers');
 		} catch (e) {
 			toast.error((e as Error).message, { id });
@@ -165,6 +178,16 @@
 			>
 				{fn.status === 'Running' ? 'Stop' : 'Start'}
 			</Button>
+			{#if data.saved?.previous}
+				<Button
+					variant="outline"
+					disabled={deploying}
+					title="Deploy deployment #{data.saved.previous.id} again"
+					onclick={rollBack}
+				>
+					Roll back
+				</Button>
+			{/if}
 			<Button
 				disabled={deploying || !data.saved}
 				title={data.saved ? undefined : 'Yōkify has no record of deploying this function'}
@@ -266,7 +289,7 @@
 								<AlertDialog.Title>Remove {fn.name}?</AlertDialog.Title>
 								<AlertDialog.Description>
 									The container is stopped and deleted. This can't be undone. The image
-									<span class="type-mono">{fn.image}</span> stays.
+									<span class="type-mono" style="word-break: break-all">{fn.image}</span> stays.
 								</AlertDialog.Description>
 							</AlertDialog.Header>
 							<AlertDialog.Footer>
