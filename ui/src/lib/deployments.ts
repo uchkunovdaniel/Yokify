@@ -1,3 +1,4 @@
+import { api } from '#lib/api.js';
 import { ago } from '#lib/containers.js';
 import type { Deployment, LogLine } from '#lib/types.js';
 
@@ -48,5 +49,17 @@ export function logLines(d: ApiDeployment): LogLine[] {
 export interface SavedFunction {
 	name: string;
 	source: 'image' | 'folder' | 'git';
-	settings: { image?: string; port?: number; plan?: unknown };
+	settings: { image?: string; port?: number; plan?: unknown; address?: string };
+}
+
+/** Each function's saved address, by name. The list still works without them. */
+export async function savedAddresses(f: typeof fetch): Promise<Map<string, string>> {
+	try {
+		const list = (await api<SavedFunction[] | null>(f, '/functions')) ?? [];
+		return new Map(
+			list.flatMap((fn) => (fn.settings.address ? [[fn.name, fn.settings.address]] : []))
+		);
+	} catch {
+		return new Map();
+	}
 }
