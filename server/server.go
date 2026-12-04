@@ -211,6 +211,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/yokipack/render", s.RenderDockerfile)
 	mux.HandleFunc("GET /api/deployments", s.GetDeployments)
 	mux.HandleFunc("GET /api/deployments/{id}", s.GetDeployment)
+	mux.HandleFunc("GET /api/functions", s.GetFunctions)
 	mux.HandleFunc("GET /api/functions/{name}", s.GetFunction)
 	mux.HandleFunc("POST /api/functions/{name}/deploy", s.RedeployFunction)
 	return http.NewCrossOriginProtection().Handler(mux)

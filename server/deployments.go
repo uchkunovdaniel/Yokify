@@ -109,6 +109,20 @@ type functionResponse struct {
 	Settings json.RawMessage `json:"settings"` // what the last deploy used
 }
 
+// GetFunctions get-functions
+// @Summary get-functions
+// @Description Every function Yōkify deployed, by name, with the settings of its last deploy.
+// @Tags Server
+// @Router /api/functions [GET]
+func (s *Server) GetFunctions(w http.ResponseWriter, r *http.Request) {
+	list, err := s.db.ListFunctions(r.Context())
+	functions := make([]functionResponse, 0, len(list))
+	for _, fn := range list {
+		functions = append(functions, functionResponse{Name: fn.Name, Source: fn.Source, Settings: json.RawMessage(fn.Settings)})
+	}
+	writeJSON(w, functions, err)
+}
+
 // GetFunction get-function
 // @Summary get-function
 // @Description A function's source and the settings of its last deploy.
