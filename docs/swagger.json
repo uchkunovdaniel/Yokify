@@ -158,7 +158,7 @@
         },
         "/api/deployments/{id}": {
             "get": {
-                "description": "one deployment with its build log",
+                "description": "one deployment with its build log, so far while it still builds",
                 "tags": [
                     "Server"
                 ],
@@ -175,9 +175,28 @@
                 "responses": {}
             }
         },
+        "/api/deployments/{id}/cancel": {
+            "post": {
+                "description": "Stops a deploy that still runs, and the deployment fails. A build or pull stops at once, and so\ndoes the wait for the new version to answer: it is removed and the old version keeps serving.\nOnce the switch to the new version has begun it finishes, so the deploy may still succeed.",
+                "tags": [
+                    "Server"
+                ],
+                "summary": "cancel-deployment",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
         "/api/functions": {
             "get": {
-                "description": "Every function Yōkify deployed, by name, with the settings of its last deploy.",
+                "description": "Every function Yōkify deployed, by name, with the settings of its last deploy and its\nrequests in the last 24 hours.",
                 "tags": [
                     "Server"
                 ],
@@ -185,13 +204,51 @@
                 "responses": {}
             }
         },
+        "/api/functions/git": {
+            "post": {
+                "description": "Downloads the newest commit of a GitHub branch, builds it and deploys it, streaming the build like\n/api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan\nYōkipack detects, which is saved with the function.",
+                "tags": [
+                    "GitHub"
+                ],
+                "summary": "deploy-repository",
+                "parameters": [
+                    {
+                        "description": "repository, branch, function name and port",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.gitDeployRequest"
+                        }
+                    }
+                ],
+                "responses": {}
+            }
+        },
         "/api/functions/{name}": {
             "get": {
-                "description": "A function's source, the settings of its last deploy and the deployment a rollback would return to.",
+                "description": "A function's source, the settings of its last deploy, its requests in the last 24 hours, the\ndeployment running now and those a rollback can return to.",
                 "tags": [
                     "Server"
                 ],
                 "summary": "get-function",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "function name",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            },
+            "delete": {
+                "description": "Removes a function Yōkify deployed: its container, its address, its deployment history and the\nimages kept to roll back to. Images with a tag, and images another function deployed, stay.",
+                "tags": [
+                    "Server"
+                ],
+                "summary": "remove-function",
                 "parameters": [
                     {
                         "type": "string",
@@ -225,7 +282,7 @@
         },
         "/api/functions/{name}/rollback": {
             "post": {
-                "description": "Deploys the function's previous version again: the image of its newest successful deployment\nthat differs from the one running, with the function's current settings. The swap is blue-green,\nso the running version keeps serving if the old one doesn't come up.",
+                "description": "Deploys an earlier version of the function again, with its current settings: the deployment\nasked for, or else the newest one it can return to. The rollback setting decides which those are.\nThe swap is blue-green, so the running version keeps serving if the old one doesn't come up.",
                 "tags": [
                     "Server"
                 ],
@@ -237,8 +294,109 @@
                         "name": "name",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "the deployment to return to",
+                        "name": "deployment",
+                        "in": "query"
                     }
                 ],
+                "responses": {}
+            }
+        },
+        "/api/github": {
+            "get": {
+                "description": "Whether GitHub is connected: the account, how many repositories Yōkify can read, and links to\nfinish installing the app, change its repositories or delete it.",
+                "tags": [
+                    "GitHub"
+                ],
+                "summary": "get-github",
+                "responses": {}
+            },
+            "delete": {
+                "description": "Uninstalls the app and forgets it. Only its owner can delete the app itself, on GitHub: the\nanswer links there.",
+                "tags": [
+                    "GitHub"
+                ],
+                "summary": "disconnect-github",
+                "responses": {}
+            }
+        },
+        "/api/github/connect": {
+            "get": {
+                "description": "Starts connecting GitHub in the browser: a page that asks GitHub to create a private app for\nthis Yōkify. GitHub then sends the browser back to /api/github/manifest. With an app already\nmade, it goes on to install it, or back to Settings.",
+                "tags": [
+                    "GitHub"
+                ],
+                "summary": "connect-github",
+                "responses": {}
+            }
+        },
+        "/api/github/installed": {
+            "get": {
+                "description": "Where GitHub sends the browser once the app is installed, or its repositories changed: saves\nthe installation and goes back to Settings.",
+                "tags": [
+                    "GitHub"
+                ],
+                "summary": "github-installed",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "the installation",
+                        "name": "installation_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "install or update",
+                        "name": "setup_action",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "the state the install started with",
+                        "name": "state",
+                        "in": "query"
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/github/manifest": {
+            "get": {
+                "description": "Where GitHub sends the browser once the app is made: saves it and goes on to install it.",
+                "tags": [
+                    "GitHub"
+                ],
+                "summary": "github-created",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the code to exchange for the app",
+                        "name": "code",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "the state the flow started with",
+                        "name": "state",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/github/repositories": {
+            "get": {
+                "description": "The GitHub repositories Yōkify can read, by name, with their default branch.",
+                "tags": [
+                    "GitHub"
+                ],
+                "summary": "get-repositories",
                 "responses": {}
             }
         },
@@ -266,6 +424,38 @@
                         "name": "image",
                         "in": "path",
                         "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/settings": {
+            "get": {
+                "description": "Yōkify's own settings.",
+                "tags": [
+                    "Server"
+                ],
+                "summary": "get-settings",
+                "responses": {}
+            },
+            "put": {
+                "description": "Saves Yōkify's own settings. rollback is \"every\" to keep each deployment's image to roll back to,\nor \"last\" to keep only the previous version's.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Server"
+                ],
+                "summary": "save-settings",
+                "parameters": [
+                    {
+                        "description": "settings",
+                        "name": "settings",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/store.Settings"
+                        }
                     }
                 ],
                 "responses": {}
@@ -375,8 +565,36 @@
                 }
             }
         },
+        "server.gitDeployRequest": {
+            "type": "object",
+            "properties": {
+                "branch": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "port": {
+                    "description": "the port the app listens on, 0 for none",
+                    "type": "integer"
+                },
+                "repo": {
+                    "description": "owner/name",
+                    "type": "string"
+                }
+            }
+        },
         "server.renderRequest": {
             "type": "object"
+        },
+        "store.Settings": {
+            "type": "object",
+            "properties": {
+                "rollback": {
+                    "description": "RollbackEvery or RollbackLast",
+                    "type": "string"
+                }
+            }
         }
     }
 }

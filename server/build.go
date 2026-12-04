@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 
 	"Yokify/podman"
+	"Yokify/store"
 
 	"github.com/uchkunovdaniel/yokipack"
 	"go.podman.io/podman/v6/pkg/domain/entities/types"
@@ -60,16 +62,13 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 		settings.Plan = json.RawMessage(r.FormValue("plan"))
 	}
 
-	var ports []podman.PortMapping
-	if port != 0 {
-		ports = append(ports, podman.PortMapping{HostIP: "127.0.0.1", ContainerPort: uint16(port)})
-	}
+	ports := portMappings(port)
 
 	if settings.Address, err = s.functionAddress(r.Context(), name, ports); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	deployment, err := s.startDeployment(r.Context(), name, "folder", "", settings)
+	deployment, err := s.startDeployment(r.Context(), name, "folder", "", settings, store.Origin{Trigger: store.TriggerManual})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -79,20 +78,36 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 	// its log is kept with the deployment.
 	stream := newBuildStream(w)
 	ctx := s.follow(r.Context(), deployment, stream)
-	stream.Log(fmt.Sprintf("Building %s from %s", name, file))
-	var response types.ContainerCreateResponse
-	img, err := s.rt.CreateImage(ctx, dir, name,
-		podman.CreateImageOptions{Containerfile: file, Out: io.MultiWriter(os.Stdout, stream)})
-	if err == nil {
-		// Only now that the build worked does the old container make way.
-		response, err = s.deployContainer(ctx, img.ID,
-			podman.CreateContainerOptions{Name: name, Ports: ports}, settings.Address, stream.Log)
-	}
+	response, err := s.buildAndDeploy(ctx, stream, dir, name, file, ports, settings.Address)
 	if err = deployError(ctx, err); err == nil {
 		stream.Log("Started " + name)
 	}
 	stream.Finish(response, err)
 	s.finishDeployment(ctx, deployment, name, err, stream.Output())
+}
+
+// buildAndDeploy builds dir with its containerfile into the named function's
+// image and swaps the new version in, sending the output to stream.
+func (s *Server) buildAndDeploy(ctx context.Context, stream *buildStream, dir, name, containerfile string,
+	ports []podman.PortMapping, address string,
+) (types.ContainerCreateResponse, error) {
+	stream.Log(fmt.Sprintf("Building %s from %s", name, containerfile))
+	img, err := s.rt.CreateImage(ctx, dir, name,
+		podman.CreateImageOptions{Containerfile: containerfile, Out: io.MultiWriter(os.Stdout, stream)})
+	if err != nil {
+		return types.ContainerCreateResponse{}, err
+	}
+	// Only now that the build worked does the old container make way.
+	return s.deployContainer(ctx, img.ID, podman.CreateContainerOptions{Name: name, Ports: ports}, address, stream.Log)
+}
+
+// portMappings publishes the port a built app listens on, on 127.0.0.1 only.
+// Port 0 publishes nothing.
+func portMappings(port int) []podman.PortMapping {
+	if port == 0 {
+		return nil
+	}
+	return []podman.PortMapping{{HostIP: "127.0.0.1", ContainerPort: uint16(port)}}
 }
 
 // writeDockerfile renders the Yōkipack plan into dir, along with a

@@ -10,6 +10,7 @@ import (
 
 	"Yokify/ui"
 
+	"Yokify/github"
 	"Yokify/podman"
 	"Yokify/proxy"
 	"Yokify/store"
@@ -48,8 +49,10 @@ type createContainerRequest struct {
 // Server is a REST API server for managing containers and images.
 type Server struct {
 	rt     runtime
-	db     *store.Store // settings and deployment history
-	router proxy.Router // gives each function an address that outlives its containers
+	db     *store.Store   // settings and deployment history
+	router proxy.Router   // gives each function an address that outlives its containers
+	gh     *github.Client // talks to GitHub as the app Yōkify created
+	states sync.Map       // connect-flow state → when it was issued
 
 	readyTimeout time.Duration // how long a new version has to answer before a deploy fails
 	running      sync.Map      // deployment ID → runningDeploy, for the deploys still running
@@ -57,7 +60,7 @@ type Server struct {
 
 // New creates a new server instance with the given runtime, database and router.
 func New(rt runtime, db *store.Store, router proxy.Router) *Server {
-	return &Server{rt: rt, db: db, router: router, readyTimeout: time.Minute}
+	return &Server{rt: rt, db: db, router: router, gh: github.New(), readyTimeout: time.Minute}
 }
 
 // GetContainers get-containers
@@ -138,7 +141,8 @@ func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, req createC
 		return
 	}
 	deployment, err := s.startDeployment(r.Context(), req.Name, "image", req.Image,
-		functionSettings{Image: req.Image, Ports: req.Ports, Env: req.Env, Address: address})
+		functionSettings{Image: req.Image, Ports: req.Ports, Env: req.Env, Address: address},
+		store.Origin{Trigger: store.TriggerManual})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -224,6 +228,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/functions/{name}/rollback", s.RollbackFunction)
 	mux.HandleFunc("GET /api/settings", s.GetSettings)
 	mux.HandleFunc("PUT /api/settings", s.SaveSettings)
+	mux.HandleFunc("GET /api/github", s.GetGitHub)
+	mux.HandleFunc("GET /api/github/connect", s.ConnectGitHub)
+	mux.HandleFunc("GET /api/github/manifest", s.GitHubCreated)
+	mux.HandleFunc("GET /api/github/installed", s.GitHubInstalled)
+	mux.HandleFunc("DELETE /api/github", s.DisconnectGitHub)
+	mux.HandleFunc("GET /api/github/repositories", s.GetRepositories)
+	mux.HandleFunc("POST /api/functions/git", s.DeployRepository)
 	return http.NewCrossOriginProtection().Handler(mux)
 }
 

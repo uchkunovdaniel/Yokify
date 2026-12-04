@@ -352,15 +352,20 @@
 								<Table.Cell class="w-full max-w-0">
 									<div class="flex items-center gap-2">
 										<span class="type-mono min-w-0 truncate text-muted-foreground">
-											{d.image || d.source}
+											{d.commit
+												? `${d.commit.slice(0, 7)} ${d.commitMessage}`
+												: d.image || d.source}
 										</span>
 										{#if d.id === data.saved?.live}
 											<Badge variant="secondary" class="shrink-0">Live</Badge>
 										{/if}
 									</div>
 									<div class="type-label truncate">
-										#{d.id} · {d.when} · {d.duration}{#if d.imageId}
-											· <span class="type-mono">{d.imageId.slice(0, 12)}</span>{/if}
+										#{d.id}{d.trigger === 'manual' ? '' : ` · ${d.trigger}`} · {d.when} · {d.duration}{d.imageId
+											? ' · '
+											: ''}{#if d.imageId}<span class="type-mono">
+												{d.imageId.slice(0, 12)}
+											</span>{/if}
 									</div>
 								</Table.Cell>
 								<Table.Cell class="text-right whitespace-nowrap">

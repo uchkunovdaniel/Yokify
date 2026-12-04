@@ -20,16 +20,22 @@ type functionSettings struct {
 	Image string               `json:"image,omitempty"` // image functions
 	Ports []podman.PortMapping `json:"ports,omitempty"` // image functions
 	Env   map[string]string    `json:"env,omitempty"`   // image functions
-	Port  int                  `json:"port,omitempty"`  // folder functions: the port the app listens on
-	Plan  json.RawMessage      `json:"plan,omitempty"`  // folder functions without their own Containerfile
+	Port  int                  `json:"port,omitempty"`  // folder and git functions: the port the app listens on
+	Plan  json.RawMessage      `json:"plan,omitempty"`  // folder and git functions without their own Containerfile
+
+	Repo           string `json:"repo,omitempty"`           // git functions: owner/name on GitHub
+	Branch         string `json:"branch,omitempty"`         // git functions
+	RedeployOnPush *bool  `json:"redeployOnPush,omitempty"` // git functions: deploy each new commit on the branch
 
 	Address string `json:"address,omitempty"` // where the function is reached, kept across deploys
 }
 
 // startDeployment records that a deploy of the named function has begun,
-// with the settings it uses, creating the function on its first deploy.
-// image is empty when it is not known yet.
-func (s *Server) startDeployment(ctx context.Context, name, source, image string, settings functionSettings) (int64, error) {
+// with the settings it uses and what started it, creating the function on
+// its first deploy. image is empty when it is not known yet.
+func (s *Server) startDeployment(ctx context.Context, name, source, image string, settings functionSettings,
+	origin store.Origin,
+) (int64, error) {
 	saved, err := json.Marshal(settings)
 	if err != nil {
 		return 0, err
@@ -38,7 +44,7 @@ func (s *Server) startDeployment(ctx context.Context, name, source, image string
 	if err != nil {
 		return 0, err
 	}
-	return s.db.StartDeployment(ctx, functionID, image)
+	return s.db.StartDeployment(ctx, functionID, image, origin)
 }
 
 // finishDeployment records how a deploy of the named function ended and its

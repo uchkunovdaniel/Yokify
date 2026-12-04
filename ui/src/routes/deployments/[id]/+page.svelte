@@ -8,6 +8,7 @@
 	import PageHeader from '#lib/components/page-header.svelte';
 	import StatusDot from '#lib/components/status-dot.svelte';
 	import LogView from '#lib/components/log-view.svelte';
+	import { origin, commitUrl } from '#lib/deployments.js';
 
 	// deployment, its log lines and error come from +page.ts (GET /api/deployments/{id}).
 	let { data } = $props();
@@ -92,8 +93,24 @@
 	<section class="flex min-w-0 flex-col gap-4 p-6">
 		<div class="flex flex-wrap items-center gap-x-6 gap-y-2">
 			<StatusDot status={d.result} />
-			<span class="text-muted-foreground capitalize">{d.source}</span>
-			{#if d.image}<span class="type-mono text-muted-foreground">{d.image}</span>{/if}
+			<span class="text-muted-foreground capitalize">{origin(d)}</span>
+			{#if d.commit}
+				<span>
+					{#if commitUrl(d)}
+						<a
+							href={commitUrl(d)}
+							target="_blank"
+							rel="noreferrer"
+							class="type-mono underline-offset-4 hover:underline"
+						>
+							{d.commit.slice(0, 7)}
+						</a>
+					{:else}
+						<span class="type-mono">{d.commit.slice(0, 7)}</span>
+					{/if}
+					<span class="text-muted-foreground">{d.commitMessage}</span>
+				</span>
+			{:else if d.image}<span class="type-mono text-muted-foreground">{d.image}</span>{/if}
 			<span class="text-muted-foreground">{d.when} · {d.duration}</span>
 		</div>
 		{#if data.lines.length}

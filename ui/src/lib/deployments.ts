@@ -9,6 +9,10 @@ export interface ApiDeployment {
 	source: string;
 	image: string;
 	imageId?: string; // the exact image, once a deploy succeeded
+	trigger?: 'manual' | 'push' | 'rollback'; // missing from servers before migration 007
+	commit?: string;
+	commitMessage?: string;
+	repo?: string;
 	startedAt: string; // ISO date
 	finishedAt: string | null; // null while building
 	result: 'building' | 'success' | 'failed';
@@ -30,10 +34,24 @@ export function toDeployment(d: ApiDeployment): Deployment {
 		source: d.source,
 		image: d.image,
 		imageId: d.imageId ?? '',
+		trigger: d.trigger ?? 'manual',
+		commit: d.commit ?? '',
+		commitMessage: d.commitMessage ?? '',
+		repo: d.repo ?? '',
 		when: ago(d.startedAt),
 		duration: duration(d.startedAt, d.finishedAt),
 		result: results[d.result]
 	};
+}
+
+/** How a deployment started, for a list: "push" or "rollback", or its source when it was started by hand. */
+export function origin(d: Deployment): string {
+	return d.trigger === 'manual' ? d.source : d.trigger;
+}
+
+/** The deployment's commit on GitHub, or '' when it has none. */
+export function commitUrl(d: Deployment): string {
+	return d.repo && d.commit ? `https://github.com/${d.repo}/commit/${d.commit}` : '';
 }
 
 /** Splits a saved build log into lines for LogView. A failed build's last line is its error. */

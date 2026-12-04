@@ -57,7 +57,8 @@ func (s *Server) RollbackFunction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	deployment, err := s.startDeployment(r.Context(), fn.Name, fn.Source, target.Image, settings)
+	deployment, err := s.startDeployment(r.Context(), fn.Name, fn.Source, target.Image, settings,
+		store.Origin{Trigger: store.TriggerRollback, Commit: target.Commit, CommitMessage: target.CommitMessage, Repo: target.Repo})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
