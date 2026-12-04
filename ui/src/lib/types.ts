@@ -21,6 +21,10 @@ export interface Deployment {
 	source: string; // image, folder or git
 	image: string;
 	imageId: string; // the exact image, once a deploy succeeded
+	trigger: 'manual' | 'push' | 'rollback';
+	commit: string; // the full SHA, for Git deploys
+	commitMessage: string; // its first line
+	repo: string; // owner/name, for Git functions
 	when: string;
 	duration: string;
 	result: 'Success' | 'Failed' | 'Building';
