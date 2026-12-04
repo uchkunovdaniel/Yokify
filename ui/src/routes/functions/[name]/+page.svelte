@@ -289,7 +289,7 @@
 								<AlertDialog.Title>Remove {fn.name}?</AlertDialog.Title>
 								<AlertDialog.Description>
 									The container is stopped and deleted. This can't be undone. The image
-									<span class="type-mono">{fn.image}</span> stays.
+									<span class="type-mono" style="word-break: break-all">{fn.image}</span> stays.
 								</AlertDialog.Description>
 							</AlertDialog.Header>
 							<AlertDialog.Footer>
