@@ -218,6 +218,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/functions/{name}", s.GetFunction)
 	mux.HandleFunc("POST /api/functions/{name}/deploy", s.RedeployFunction)
 	mux.HandleFunc("POST /api/functions/{name}/rollback", s.RollbackFunction)
+	mux.HandleFunc("GET /api/settings", s.GetSettings)
+	mux.HandleFunc("PUT /api/settings", s.SaveSettings)
 	return http.NewCrossOriginProtection().Handler(mux)
 }
 
