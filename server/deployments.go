@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -46,7 +47,12 @@ func (s *Server) startDeployment(ctx context.Context, name, source, image string
 // images no longer kept. It still saves when the browser has gone away,
 // and only logs a failure to save, since the deploy itself is over either way.
 func (s *Server) finishDeployment(ctx context.Context, id int64, name string, deployErr error, output string) {
-	defer s.running.Delete(id) // the saved log takes over
+	defer func() {
+		// The saved log takes over, and the deploy can no longer be canceled.
+		if d, ok := s.running.LoadAndDelete(id); ok {
+			d.(runningDeploy).cancel(nil)
+		}
+	}()
 	ctx = context.WithoutCancel(ctx)
 	result, imageID := store.Success, ""
 	if deployErr != nil {
@@ -114,6 +120,33 @@ func (s *Server) GetDeployment(w http.ResponseWriter, r *http.Request) {
 		d.Log = out
 	}
 	writeJSON(w, d, nil)
+}
+
+// CancelDeployment cancel-deployment
+// @Summary cancel-deployment
+// @Description Stops a deploy that still runs, and the deployment fails. A build or pull stops at once, and so
+// @Description does the wait for the new version to answer: it is removed and the old version keeps serving.
+// @Description Once the switch to the new version has begun it finishes, so the deploy may still succeed.
+// @Tags Server
+// @Param id path int true "id"
+// @Router /api/deployments/{id}/cancel [POST]
+func (s *Server) CancelDeployment(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid deployment id", http.StatusBadRequest)
+		return
+	}
+	if s.cancelDeploy(id) {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	if _, err := s.db.GetDeployment(r.Context(), id); errors.Is(err, store.ErrNotFound) {
+		http.Error(w, "deployment not found", http.StatusNotFound)
+	} else if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	} else {
+		http.Error(w, fmt.Sprintf("deployment #%d isn't running", id), http.StatusConflict)
+	}
 }
 
 // functionResponse is a function as the API shows it.

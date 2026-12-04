@@ -29,11 +29,15 @@ const settleTime = 3 * time.Second
 // function's address switch to it and the old one go. If it never comes up
 // it is removed, and the old version keeps serving. address is where the
 // function is reached, "" for a function without ports. Steps are reported
-// on logf.
+// on logf. Canceling ctx stops the wait for the new version, which is then
+// removed; once the switch has begun it finishes, so nothing is left half done.
 func (s *Server) deployContainer(ctx context.Context, image string, options podman.CreateContainerOptions,
 	address string, logf func(string),
 ) (types.ContainerCreateResponse, error) {
-	// Finish the swap even if the browser goes away halfway.
+	if err := context.Cause(ctx); err != nil {
+		return types.ContainerCreateResponse{}, err // canceled before it began
+	}
+	wait := ctx
 	ctx = context.WithoutCancel(ctx)
 	name := options.Name
 	next := name + nextSuffix
@@ -60,7 +64,7 @@ func (s *Server) deployContainer(ctx context.Context, image string, options podm
 	response, err := s.rt.CreateContainerFromImage(ctx, image, options)
 	if err == nil {
 		var target string
-		if target, err = s.waitReady(ctx, next, options.Ports); err == nil {
+		if target, err = s.waitReady(wait, next, options.Ports); err == nil {
 			if old, err = s.switchTo(ctx, name, address, target, old, logf); err == nil {
 				return response, s.retire(ctx, old, next, name, logf)
 			}
@@ -134,7 +138,7 @@ func privatePorts(ports []podman.PortMapping) []podman.PortMapping {
 
 // waitReady waits until the container answers HTTP on its first port and
 // returns where it does. A container without ports only has to keep running
-// for a moment. It fails as soon as the container stops.
+// for a moment. It fails as soon as the container stops, or ctx ends.
 func (s *Server) waitReady(ctx context.Context, container string, ports []podman.PortMapping) (string, error) {
 	wait := s.readyTimeout
 	if len(ports) == 0 {
@@ -152,7 +156,11 @@ func (s *Server) waitReady(ctx context.Context, container string, ports []podman
 			}
 			return "", fmt.Errorf("the new version didn't answer on port %d within %s", ports[0].ContainerPort, s.readyTimeout)
 		}
-		time.Sleep(min(500*time.Millisecond, s.readyTimeout/10))
+		select {
+		case <-ctx.Done():
+			return "", context.Cause(ctx)
+		case <-time.After(min(500*time.Millisecond, s.readyTimeout/10)):
+		}
 	}
 }
 

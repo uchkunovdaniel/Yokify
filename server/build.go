@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -78,9 +77,8 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 
 	// The deploy goes on if the browser leaves halfway, such as on a reload;
 	// its log is kept with the deployment.
-	ctx := context.WithoutCancel(r.Context())
 	stream := newBuildStream(w)
-	s.follow(deployment, stream)
+	ctx := s.follow(r.Context(), deployment, stream)
 	stream.Log(fmt.Sprintf("Building %s from %s", name, file))
 	var response types.ContainerCreateResponse
 	img, err := s.rt.CreateImage(ctx, dir, name,
@@ -90,7 +88,7 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 		response, err = s.deployContainer(ctx, img.ID,
 			podman.CreateContainerOptions{Name: name, Ports: ports}, settings.Address, stream.Log)
 	}
-	if err == nil {
+	if err = deployError(ctx, err); err == nil {
 		stream.Log("Started " + name)
 	}
 	stream.Finish(response, err)

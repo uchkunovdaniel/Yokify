@@ -52,7 +52,7 @@ type Server struct {
 	router proxy.Router // gives each function an address that outlives its containers
 
 	readyTimeout time.Duration // how long a new version has to answer before a deploy fails
-	running      sync.Map      // deployment ID → output of the deploys still running
+	running      sync.Map      // deployment ID → runningDeploy, for the deploys still running
 }
 
 // New creates a new server instance with the given runtime, database and router.
@@ -146,9 +146,8 @@ func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, req createC
 
 	// The deploy goes on if the browser leaves halfway; its log is kept with
 	// the deployment.
-	ctx := context.WithoutCancel(r.Context())
 	output := &deployLog{}
-	s.follow(deployment, output)
+	ctx := s.follow(r.Context(), deployment, output)
 	logf := output.Log
 	var response types.ContainerCreateResponse
 	if pull && !strings.HasPrefix(req.Image, "localhost/") {
@@ -165,7 +164,7 @@ func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, req createC
 			Env:   req.Env,
 		}, address, logf)
 	}
-	if err != nil {
+	if err = deployError(ctx, err); err != nil {
 		logf(err.Error())
 	} else {
 		logf("Created " + req.Name + " from " + req.Image)
@@ -217,6 +216,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/yokipack/render", s.RenderDockerfile)
 	mux.HandleFunc("GET /api/deployments", s.GetDeployments)
 	mux.HandleFunc("GET /api/deployments/{id}", s.GetDeployment)
+	mux.HandleFunc("POST /api/deployments/{id}/cancel", s.CancelDeployment)
 	mux.HandleFunc("GET /api/functions", s.GetFunctions)
 	mux.HandleFunc("GET /api/functions/{name}", s.GetFunction)
 	mux.HandleFunc("DELETE /api/functions/{name}", s.RemoveFunction)
