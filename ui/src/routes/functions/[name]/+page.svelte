@@ -111,12 +111,26 @@
 
 	let removing = $state(false);
 
+	const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+
+	// A function Yōkify deployed goes with its history and kept images. A
+	// container made outside Yōkify only loses the container.
 	async function remove() {
 		if (!fn) return;
 		removing = true;
 		try {
-			await api(fetch, `/containers/${fn.id}`, { method: 'DELETE' });
-			toast(`Removed ${fn.name}`);
+			if (data.saved) {
+				const path = `/functions/${encodeURIComponent(fn.name)}`;
+				const gone = await api<{ deployments: number; images: number }>(fetch, path, {
+					method: 'DELETE'
+				});
+				toast(`Removed ${fn.name}`, {
+					description: `Deleted ${count(gone.deployments, 'deployment')} and ${count(gone.images, 'image')}.`
+				});
+			} else {
+				await api(fetch, `/containers/${fn.id}`, { method: 'DELETE' });
+				toast(`Removed ${fn.name}`);
+			}
 			await goto('/');
 		} catch (e) {
 			toast.error((e as Error).message);
@@ -292,7 +306,9 @@
 					<div>
 						<h3 class="type-heading">Remove function</h3>
 						<p class="mt-1 max-w-[52ch] text-muted-foreground">
-							Stops and deletes the container. The image stays, so you can deploy it again.
+							{data.saved
+								? 'Stops and deletes the container, its deployment history and the images kept to roll back to.'
+								: 'Stops and deletes the container. The image stays, so you can deploy it again.'}
 						</p>
 					</div>
 					<AlertDialog.Root>
@@ -305,8 +321,14 @@
 							<AlertDialog.Header>
 								<AlertDialog.Title>Remove {fn.name}?</AlertDialog.Title>
 								<AlertDialog.Description>
-									The container is stopped and deleted. This can't be undone. The image
-									<span class="type-mono" style="word-break: break-all">{fn.image}</span> stays.1
+									{#if data.saved}
+										The container is stopped and deleted, with its deployment history and the images
+										kept to roll back to. This can't be undone. Tagged images such as
+										<span class="type-mono" style="word-break: break-all">{fn.image}</span> stay.
+									{:else}
+										The container is stopped and deleted. This can't be undone. The image
+										<span class="type-mono" style="word-break: break-all">{fn.image}</span> stays.
+									{/if}
 								</AlertDialog.Description>
 							</AlertDialog.Header>
 							<AlertDialog.Footer>
