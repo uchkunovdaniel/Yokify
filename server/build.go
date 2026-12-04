@@ -65,6 +65,10 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 		ports = append(ports, podman.PortMapping{HostIP: "127.0.0.1", ContainerPort: uint16(port)})
 	}
 
+	if settings.Address, err = s.functionAddress(r.Context(), name, ports); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	deployment, err := s.startDeployment(r.Context(), name, "folder", "", settings)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -78,8 +82,8 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 		podman.CreateImageOptions{Containerfile: file, Out: io.MultiWriter(os.Stdout, stream)})
 	if err == nil {
 		// Only now that the build worked does the old container make way.
-		response, err = s.replaceContainer(r.Context(), img.ID,
-			podman.CreateContainerOptions{Name: name, Ports: ports, Start: true}, stream.Log)
+		response, err = s.deployContainer(r.Context(), img.ID,
+			podman.CreateContainerOptions{Name: name, Ports: ports}, settings.Address, stream.Log)
 	}
 	if err == nil {
 		stream.Log("Started " + name)

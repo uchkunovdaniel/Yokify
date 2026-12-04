@@ -6,14 +6,11 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
 	"Yokify/podman"
 	"Yokify/store"
-
-	"go.podman.io/podman/v6/pkg/domain/entities/types"
 )
 
 // functionSettings is what a function was last deployed with, kept so the
@@ -24,6 +21,8 @@ type functionSettings struct {
 	Env   map[string]string    `json:"env,omitempty"`   // image functions
 	Port  int                  `json:"port,omitempty"`  // folder functions: the port the app listens on
 	Plan  json.RawMessage      `json:"plan,omitempty"`  // folder functions without their own Containerfile
+
+	Address string `json:"address,omitempty"` // where the function is reached, kept across deploys
 }
 
 // startDeployment records that a deploy of the named function has begun,
@@ -101,27 +100,6 @@ func (s *Server) GetDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, d, nil)
-}
-
-// replaceContainer creates a container from image, first removing the one
-// that already has its name, so deploying a function again takes its place.
-// It says on logf when it removes one.
-func (s *Server) replaceContainer(ctx context.Context, image string, options podman.CreateContainerOptions,
-	logf func(string),
-) (types.ContainerCreateResponse, error) {
-	list, err := s.rt.GetContainers(ctx)
-	if err != nil {
-		return types.ContainerCreateResponse{}, err
-	}
-	for _, c := range list {
-		if options.Name != "" && slices.Contains(c.Names, options.Name) {
-			if err := s.rt.RemoveContainer(ctx, c.ID, true); err != nil {
-				return types.ContainerCreateResponse{}, err
-			}
-			logf("Removed the old " + options.Name + " container")
-		}
-	}
-	return s.rt.CreateContainerFromImage(ctx, image, options)
 }
 
 // functionResponse is a function as the API shows it.
