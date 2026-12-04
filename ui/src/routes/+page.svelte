@@ -67,7 +67,8 @@
 		</Empty.Content>
 	</Empty.Root>
 {:else}
-	<section class="flex flex-col gap-4 p-6">
+	<!-- Columns drop out as the room for the table shrinks, instead of scrolling. -->
+	<section class="@container flex flex-col gap-4 p-6">
 		<div class="flex flex-wrap gap-2">
 			<label class="min-w-56 flex-1">
 				<span class="sr-only">Search functions</span>
@@ -86,15 +87,17 @@
 		</div>
 
 		<div class="overflow-x-auto">
-			<Table.Root class="min-w-[760px]">
+			<Table.Root>
 				<Table.Header>
 					<Table.Row class="hover:bg-transparent">
 						<Table.Head class="type-label">Name</Table.Head>
 						<Table.Head class="type-label">Status</Table.Head>
-						<Table.Head class="type-label">Image</Table.Head>
+						<Table.Head class="type-label hidden @2xl:table-cell">Image</Table.Head>
 						<Table.Head class="type-label">Address</Table.Head>
-						<Table.Head class="type-label text-right">Requests · 24 h</Table.Head>
-						<Table.Head class="type-label">Last deploy</Table.Head>
+						<Table.Head class="type-label hidden text-right @3xl:table-cell">
+							Requests · 24 h
+						</Table.Head>
+						<Table.Head class="type-label hidden @md:table-cell">Last deploy</Table.Head>
 					</Table.Row>
 				</Table.Header>
 				<Table.Body>
@@ -109,7 +112,9 @@
 								</a>
 							</Table.Cell>
 							<Table.Cell><StatusDot status={f.status} /></Table.Cell>
-							<Table.Cell class="type-mono text-muted-foreground">{f.image}</Table.Cell>
+							<Table.Cell class="type-mono hidden text-muted-foreground @2xl:table-cell">
+								{f.image}
+							</Table.Cell>
 							<Table.Cell class="type-mono">
 								{#if f.address}
 									<a href="http://{f.address}" class="text-teal underline-offset-4 hover:underline">
@@ -119,10 +124,12 @@
 									<span class="text-ink-3">—</span>
 								{/if}
 							</Table.Cell>
-							<Table.Cell class="text-right">
+							<Table.Cell class="hidden text-right @3xl:table-cell">
 								{f.requests24h === null ? '—' : f.requests24h.toLocaleString('en-US')}
 							</Table.Cell>
-							<Table.Cell class="text-muted-foreground">{f.lastDeploy}</Table.Cell>
+							<Table.Cell class="hidden text-muted-foreground @md:table-cell">
+								{f.lastDeploy}
+							</Table.Cell>
 						</Table.Row>
 					{:else}
 						<Table.Row class="hover:bg-transparent">

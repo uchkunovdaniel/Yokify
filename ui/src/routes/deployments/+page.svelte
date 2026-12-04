@@ -14,16 +14,17 @@
 	{/snippet}
 </PageHeader>
 
-<section class="overflow-x-auto p-6">
-	<Table.Root class="min-w-[760px]">
+<!-- Columns drop out as the room for the table shrinks, so Build log stays in view. -->
+<section class="@container p-6">
+	<Table.Root>
 		<Table.Header>
 			<Table.Row class="hover:bg-transparent">
 				<Table.Head class="type-label">Result</Table.Head>
 				<Table.Head class="type-label">Function</Table.Head>
-				<Table.Head class="type-label">Source</Table.Head>
-				<Table.Head class="type-label">Image</Table.Head>
+				<Table.Head class="type-label hidden @2xl:table-cell">Source</Table.Head>
+				<Table.Head class="type-label hidden @3xl:table-cell">Image</Table.Head>
 				<Table.Head class="type-label">When</Table.Head>
-				<Table.Head class="type-label text-right">Duration</Table.Head>
+				<Table.Head class="type-label hidden text-right @md:table-cell">Duration</Table.Head>
 				<Table.Head><span class="sr-only">Actions</span></Table.Head>
 			</Table.Row>
 		</Table.Header>
@@ -36,12 +37,14 @@
 							{d.fn}
 						</a>
 					</Table.Cell>
-					<Table.Cell class="text-muted-foreground capitalize">{d.source}</Table.Cell>
-					<Table.Cell class="max-w-80 truncate">
+					<Table.Cell class="hidden text-muted-foreground capitalize @2xl:table-cell">
+						{d.source}
+					</Table.Cell>
+					<Table.Cell class="hidden max-w-80 truncate @3xl:table-cell">
 						<span class="type-mono text-muted-foreground">{d.image || '—'}</span>
 					</Table.Cell>
 					<Table.Cell class="text-muted-foreground">{d.when}</Table.Cell>
-					<Table.Cell class="text-right">{d.duration}</Table.Cell>
+					<Table.Cell class="hidden text-right @md:table-cell">{d.duration}</Table.Cell>
 					<Table.Cell class="text-right">
 						<Button variant="ghost" size="sm" href="/deployments/{d.id}">Build log</Button>
 					</Table.Cell>
