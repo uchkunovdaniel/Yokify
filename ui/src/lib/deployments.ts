@@ -54,13 +54,14 @@ export interface SavedFunction {
 	settings: { image?: string; port?: number; plan?: unknown; address?: string };
 	live?: number; // the deployment running now
 	rollbackTo?: number[]; // the deployments Roll back can return to, newest first
+	requests24h?: number | null; // its requests in the last 24 hours, null when they aren't counted
 }
 
-/** Every function Yōkify deployed, with its saved address ("" if none). The list still works without them. */
-export async function savedAddresses(f: typeof fetch): Promise<Map<string, string>> {
+/** Every function Yōkify deployed, by name. The list still works without them. */
+export async function savedFunctions(f: typeof fetch): Promise<Map<string, SavedFunction>> {
 	try {
 		const list = (await api<SavedFunction[] | null>(f, '/functions')) ?? [];
-		return new Map(list.map((fn) => [fn.name, fn.settings.address ?? '']));
+		return new Map(list.map((fn) => [fn.name, fn]));
 	} catch {
 		return new Map();
 	}
