@@ -48,8 +48,8 @@ func (s *buildStream) Write(p []byte) (int, error) {
 		s.line(string(line))
 		s.rest = rest
 	}
-	// Never fail the build because the browser went away; the request
-	// context cancels it instead.
+	// Never fail the build because the browser went away: the deploy
+	// finishes anyway and its log is kept with the deployment.
 	return len(p), nil
 }
 

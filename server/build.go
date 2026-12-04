@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -75,21 +76,24 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// The deploy goes on if the browser leaves halfway, such as on a reload;
+	// its log is kept with the deployment.
+	ctx := context.WithoutCancel(r.Context())
 	stream := newBuildStream(w)
 	stream.Log(fmt.Sprintf("Building %s from %s", name, file))
 	var response types.ContainerCreateResponse
-	img, err := s.rt.CreateImage(r.Context(), dir, name,
+	img, err := s.rt.CreateImage(ctx, dir, name,
 		podman.CreateImageOptions{Containerfile: file, Out: io.MultiWriter(os.Stdout, stream)})
 	if err == nil {
 		// Only now that the build worked does the old container make way.
-		response, err = s.deployContainer(r.Context(), img.ID,
+		response, err = s.deployContainer(ctx, img.ID,
 			podman.CreateContainerOptions{Name: name, Ports: ports}, settings.Address, stream.Log)
 	}
 	if err == nil {
 		stream.Log("Started " + name)
 	}
 	stream.Finish(response, err)
-	s.finishDeployment(r.Context(), deployment, err, stream.Output())
+	s.finishDeployment(ctx, deployment, err, stream.Output())
 }
 
 // writeDockerfile renders the Yōkipack plan into dir, along with a

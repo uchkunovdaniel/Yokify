@@ -142,18 +142,21 @@ func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, req createC
 		return
 	}
 
+	// The deploy goes on if the browser leaves halfway; its log is kept with
+	// the deployment.
+	ctx := context.WithoutCancel(r.Context())
 	var output strings.Builder
 	logf := func(line string) { output.WriteString(line + "\n") }
 	var response types.ContainerCreateResponse
 	if pull && !strings.HasPrefix(req.Image, "localhost/") {
 		// Images built on this machine aren't in any registry; they're used as they are.
-		_, err = s.rt.PullImage(r.Context(), req.Image)
+		_, err = s.rt.PullImage(ctx, req.Image)
 		if err == nil {
 			logf("Pulled " + req.Image)
 		}
 	}
 	if err == nil {
-		response, err = s.deployContainer(r.Context(), req.Image, podman.CreateContainerOptions{
+		response, err = s.deployContainer(ctx, req.Image, podman.CreateContainerOptions{
 			Name:  req.Name,
 			Ports: req.Ports,
 			Env:   req.Env,
@@ -164,7 +167,7 @@ func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, req createC
 	} else {
 		logf("Created " + req.Name + " from " + req.Image)
 	}
-	s.finishDeployment(r.Context(), deployment, err, output.String())
+	s.finishDeployment(ctx, deployment, err, output.String())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
