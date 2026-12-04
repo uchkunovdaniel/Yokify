@@ -76,6 +76,9 @@ func (s *Server) GetContainers(w http.ResponseWriter, r *http.Request) {
 // @Router /api/containers/{id}/start [POST]
 func (s *Server) StartContainer(w http.ResponseWriter, r *http.Request) {
 	err := s.rt.StartContainer(r.Context(), r.PathValue("id"))
+	if err == nil {
+		s.rerouteContainer(r.Context(), r.PathValue("id"))
+	}
 	writeJSON(w, nil, err)
 }
 

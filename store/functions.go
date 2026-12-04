@@ -31,6 +31,28 @@ func (s *Store) SaveFunction(ctx context.Context, name, source, settings string)
 	return id, nil
 }
 
+// ListFunctions returns every function, by name.
+func (s *Store) ListFunctions(ctx context.Context) ([]Function, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, source, settings FROM functions ORDER BY name`)
+	if err != nil {
+		return nil, fmt.Errorf("list functions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var list []Function
+	for rows.Next() {
+		var f Function
+		if err := rows.Scan(&f.ID, &f.Name, &f.Source, &f.Settings); err != nil {
+			return nil, fmt.Errorf("list functions: %w", err)
+		}
+		list = append(list, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list functions: %w", err)
+	}
+	return list, nil
+}
+
 // GetFunction returns the function with this name, or ErrNotFound.
 func (s *Store) GetFunction(ctx context.Context, name string) (Function, error) {
 	var f Function

@@ -38,7 +38,9 @@ func main() {
 	log.Printf("database: %s", dbPath)
 
 	router := proxy.NewBuiltin()
-	srv := &http.Server{Addr: "127.0.0.1:8080", Handler: server.New(pm, db, router).Handler(), ReadHeaderTimeout: 5 * time.Second}
+	api := server.New(pm, db, router)
+	api.RestoreRoutes(ctx)
+	srv := &http.Server{Addr: "127.0.0.1:8080", Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)
