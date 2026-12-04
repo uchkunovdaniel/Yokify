@@ -68,14 +68,19 @@
 		void deployAgain(() => buildFolder(fetch, body, () => {}));
 	}
 
-	// Deploys the version before the one running again, with the function's
-	// current settings. The running version keeps serving if it doesn't come up.
-	function rollBack() {
-		if (!fn || !data.saved?.previous) return;
-		void deployAgain(
-			() => api(fetch, `/functions/${encodeURIComponent(fn.name)}/rollback`, { method: 'POST' }),
-			{ doing: 'Rolling back', done: 'Rolled back' }
-		);
+	// The deployments Roll back can return to, newest first.
+	const rollbackTo = $derived(data.saved?.rollbackTo ?? []);
+
+	// Deploys an earlier version again, with the function's current settings:
+	// the deployment given, or else the newest one there is. The running
+	// version keeps serving if it doesn't come up.
+	function rollBack(deployment = rollbackTo[0]) {
+		if (!fn || deployment === undefined) return;
+		const path = `/functions/${encodeURIComponent(fn.name)}/rollback?deployment=${deployment}`;
+		void deployAgain(() => api(fetch, path, { method: 'POST' }), {
+			doing: 'Rolling back',
+			done: 'Rolled back'
+		});
 	}
 
 	async function deployAgain(
@@ -178,16 +183,20 @@
 			>
 				{fn.status === 'Running' ? 'Stop' : 'Start'}
 			</Button>
-			{#if data.saved?.previous}
+			<!-- A disabled button gets no pointer events, so the span shows why. -->
+			<span
+				title={rollbackTo.length
+					? `Return to deployment #${rollbackTo[0]}`
+					: 'There is no earlier version to roll back to'}
+			>
 				<Button
 					variant="outline"
-					disabled={deploying}
-					title="Deploy deployment #{data.saved.previous.id} again"
-					onclick={rollBack}
+					disabled={deploying || !rollbackTo.length}
+					onclick={() => rollBack()}
 				>
 					Roll back
 				</Button>
-			{/if}
+			</span>
 			<Button
 				disabled={deploying || !data.saved}
 				title={data.saved ? undefined : 'Yōkify has no record of deploying this function'}
@@ -311,10 +320,30 @@
 							<Table.Row class="h-12">
 								<Table.Cell class="w-28"><StatusDot status={d.result} /></Table.Cell>
 								<Table.Cell class="w-full max-w-0">
-									<div class="type-mono truncate text-muted-foreground">{d.image || d.source}</div>
-									<div class="type-label">{d.when} · {d.duration}</div>
+									<div class="flex items-center gap-2">
+										<span class="type-mono min-w-0 truncate text-muted-foreground">
+											{d.image || d.source}
+										</span>
+										{#if d.id === data.saved?.live}
+											<Badge variant="secondary" class="shrink-0">Live</Badge>
+										{/if}
+									</div>
+									<div class="type-label truncate">
+										#{d.id} · {d.when} · {d.duration}{#if d.imageId}
+											· <span class="type-mono">{d.imageId.slice(0, 12)}</span>{/if}
+									</div>
 								</Table.Cell>
-								<Table.Cell class="text-right">
+								<Table.Cell class="text-right whitespace-nowrap">
+									{#if rollbackTo.includes(d.id)}
+										<Button
+											variant="ghost"
+											size="sm"
+											disabled={deploying}
+											onclick={() => rollBack(d.id)}
+										>
+											Roll back
+										</Button>
+									{/if}
 									<Button variant="ghost" size="sm" href="/deployments/{d.id}">Build log</Button>
 								</Table.Cell>
 							</Table.Row>

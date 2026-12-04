@@ -20,6 +20,7 @@ export interface Deployment {
 	fn: string;
 	source: string; // image, folder or git
 	image: string;
+	imageId: string; // the exact image, once a deploy succeeded
 	when: string;
 	duration: string;
 	result: 'Success' | 'Failed' | 'Building';
