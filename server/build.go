@@ -93,7 +93,7 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 		stream.Log("Started " + name)
 	}
 	stream.Finish(response, err)
-	s.finishDeployment(ctx, deployment, err, stream.Output())
+	s.finishDeployment(ctx, deployment, name, err, stream.Output())
 }
 
 // writeDockerfile renders the Yōkipack plan into dir, along with a

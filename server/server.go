@@ -167,7 +167,7 @@ func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, req createC
 	} else {
 		logf("Created " + req.Name + " from " + req.Image)
 	}
-	s.finishDeployment(ctx, deployment, err, output.String())
+	s.finishDeployment(ctx, deployment, req.Name, err, output.String())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -217,6 +217,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/functions", s.GetFunctions)
 	mux.HandleFunc("GET /api/functions/{name}", s.GetFunction)
 	mux.HandleFunc("POST /api/functions/{name}/deploy", s.RedeployFunction)
+	mux.HandleFunc("POST /api/functions/{name}/rollback", s.RollbackFunction)
 	return http.NewCrossOriginProtection().Handler(mux)
 }
 

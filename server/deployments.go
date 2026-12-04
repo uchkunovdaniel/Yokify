@@ -40,15 +40,21 @@ func (s *Server) startDeployment(ctx context.Context, name, source, image string
 	return s.db.StartDeployment(ctx, functionID, image)
 }
 
-// finishDeployment records how a deploy ended and its output. It still saves
-// when the browser has gone away, and only logs a failure to save, since the
-// deploy itself is over either way.
-func (s *Server) finishDeployment(ctx context.Context, id int64, deployErr error, output string) {
-	result := store.Success
+// finishDeployment records how a deploy of the named function ended and its
+// output. A successful one also records the image its container runs, so a
+// rollback can return to it. It still saves when the browser has gone away,
+// and only logs a failure to save, since the deploy itself is over either way.
+func (s *Server) finishDeployment(ctx context.Context, id int64, name string, deployErr error, output string) {
+	ctx = context.WithoutCancel(ctx)
+	result, imageID := store.Success, ""
 	if deployErr != nil {
 		result = store.Failed
+	} else if running, err := s.containerImage(ctx, name); err != nil {
+		log.Printf("image of deployment %d: %v", id, err)
+	} else {
+		imageID = running
 	}
-	if err := s.db.FinishDeployment(context.WithoutCancel(ctx), id, result, output); err != nil {
+	if err := s.db.FinishDeployment(ctx, id, result, imageID, output); err != nil {
 		log.Printf("save deployment %d: %v", id, err)
 	}
 }
@@ -107,6 +113,10 @@ type functionResponse struct {
 	Name     string          `json:"name"`
 	Source   string          `json:"source"`
 	Settings json.RawMessage `json:"settings"` // what the last deploy used
+
+	// The deployment a rollback would return to, if any. Only GET
+	// /api/functions/{name} fills it in.
+	Previous *store.Deployment `json:"previous,omitempty"`
 }
 
 // GetFunctions get-functions
@@ -125,7 +135,7 @@ func (s *Server) GetFunctions(w http.ResponseWriter, r *http.Request) {
 
 // GetFunction get-function
 // @Summary get-function
-// @Description A function's source and the settings of its last deploy.
+// @Description A function's source, the settings of its last deploy and the deployment a rollback would return to.
 // @Tags Server
 // @Param name path string true "function name"
 // @Router /api/functions/{name} [GET]
@@ -139,7 +149,11 @@ func (s *Server) GetFunction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, functionResponse{Name: fn.Name, Source: fn.Source, Settings: json.RawMessage(fn.Settings)}, nil)
+	response := functionResponse{Name: fn.Name, Source: fn.Source, Settings: json.RawMessage(fn.Settings)}
+	if previous, err := s.previousDeployment(r.Context(), fn.Name); err == nil {
+		response.Previous = &previous
+	}
+	writeJSON(w, response, nil)
 }
 
 // RedeployFunction redeploy-function
