@@ -64,14 +64,13 @@ func (s *Server) RollbackFunction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Like any deploy, it goes on if the browser leaves halfway.
-	ctx := context.WithoutCancel(r.Context())
 	output := &deployLog{}
-	s.follow(deployment, output)
+	ctx := s.follow(r.Context(), deployment, output)
 	logf := output.Log
 	logf(fmt.Sprintf("Rolling %s back to deployment #%d (image %s)", fn.Name, target.ID, shortID(target.ImageID)))
 	response, err := s.deployContainer(ctx, target.ImageID,
 		podman.CreateContainerOptions{Name: fn.Name, Ports: ports, Env: settings.Env}, settings.Address, logf)
-	if err != nil {
+	if err = deployError(ctx, err); err != nil {
 		logf(err.Error())
 	} else {
 		logf("Rolled " + fn.Name + " back")
