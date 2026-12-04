@@ -39,6 +39,17 @@ export function ago(iso: string): string {
 	return `${Math.floor(s / 86400)} d ago`;
 }
 
+/**
+ * Whether c is the new version a blue-green deploy starts beside the old one:
+ * for a few seconds it runs as "<function>-next". functions holds the names of
+ * every function, so a function really named like that still shows.
+ */
+export function isNextVersion(c: Container, functions: Map<string, unknown>): boolean {
+	const name = c.Names?.[0] ?? '';
+	const base = name.slice(0, -'-next'.length);
+	return name.endsWith('-next') && !functions.has(name) && functions.has(base);
+}
+
 // address is the function's saved address, when Yōkify deployed it. Without
 // one, the function is reached on the container's own published port.
 export function toRow(c: Container, address?: string): Row {
