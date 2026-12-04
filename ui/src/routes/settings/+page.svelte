@@ -11,6 +11,9 @@
 	import ThemeSwitcher from '#lib/components/theme-switcher.svelte';
 	import { page } from '$app/state';
 	import { saveSettings, type Rollback } from '#lib/settings.js';
+	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
+	import { invalidateAll, replaceState } from '$app/navigation';
+	import { disconnectGitHub, type GitHubState } from '#lib/github.js';
 
 	// settings and error come from +page.ts (GET /api/settings).
 	let { data } = $props();
@@ -19,11 +22,39 @@
 
 	let domain = $state('localhost');
 	let autoStopDefault = $state(false);
-	let git = $state([
-		{ name: 'GitHub', account: '', repos: 0, connected: false },
-		{ name: 'GitLab', account: '', repos: 0, connected: false },
-		{ name: 'Bitbucket', account: '', repos: 0, connected: false }
-	]);
+	const github = $derived<GitHubState | null>(data.github);
+	let disconnecting = $state(false);
+
+	// The connect flow ends back here, saying how it went.
+	$effect(() => {
+		const done = page.url.searchParams.get('github');
+		const problem = page.url.searchParams.get('github-error');
+		if (!done && !problem) return;
+		if (problem) toast.error("Couldn't connect GitHub", { description: problem });
+		else toast('Connected GitHub');
+		replaceState('/settings#git', {});
+	});
+
+	async function disconnect() {
+		disconnecting = true;
+		try {
+			const left = await disconnectGitHub(fetch);
+			toast('Disconnected GitHub', {
+				description: 'Yōkify no longer reads your repositories. You can delete the app on GitHub.',
+				action: left.appUrl
+					? {
+							label: 'Open GitHub',
+							onClick: () => window.open(left.appUrl, '_blank', 'noopener,noreferrer')
+						}
+					: undefined
+			});
+			await invalidateAll();
+		} catch (e) {
+			toast.error((e as Error).message);
+		} finally {
+			disconnecting = false;
+		}
+	}
 
 	const sections = ['Engine', 'Git', 'Defaults', 'Rollback', 'Users', 'Updates'];
 
@@ -64,6 +95,26 @@
 
 	const active = $derived(page.url.hash || `#${sections[0].toLowerCase()}`);
 </script>
+
+{#snippet disconnectDialog(description: string)}
+	<AlertDialog.Root>
+		<AlertDialog.Trigger>
+			{#snippet child({ props })}
+				<Button {...props} variant="outline" size="sm" disabled={disconnecting}>Disconnect</Button>
+			{/snippet}
+		</AlertDialog.Trigger>
+		<AlertDialog.Content>
+			<AlertDialog.Header>
+				<AlertDialog.Title>Disconnect GitHub?</AlertDialog.Title>
+				<AlertDialog.Description>{description}</AlertDialog.Description>
+			</AlertDialog.Header>
+			<AlertDialog.Footer>
+				<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+				<AlertDialog.Action onclick={disconnect}>Disconnect</AlertDialog.Action>
+			</AlertDialog.Footer>
+		</AlertDialog.Content>
+	</AlertDialog.Root>
+{/snippet}
 
 <PageHeader>
 	{#snippet title()}
@@ -137,29 +188,59 @@
 			<p class="mb-2 text-muted-foreground">
 				Connect an account to deploy its repositories and redeploy on every push.
 			</p>
-			{#each git as g (g.name)}
+			<div class="flex flex-wrap items-center gap-3 border-t py-3">
+				<div class="min-w-40 flex-1">
+					<div class="font-medium">GitHub</div>
+					<div class="type-label">
+						{#if github?.connected}
+							Connected as {github.account}
+							{#if github.repositories !== undefined}
+								· {github.repositories}
+								{github.repositories === 1 ? 'repository' : 'repositories'}
+							{/if}
+						{:else if github?.installUrl}
+							App created for {github.account}, not installed yet
+						{:else if github}
+							Not connected
+						{:else}
+							Can't read the GitHub connection
+						{/if}
+					</div>
+					{#if github?.error}<div class="type-label text-destructive">{github.error}</div>{/if}
+				</div>
+				{#if github?.connected}
+					<Button
+						variant="outline"
+						size="sm"
+						href={github.manageUrl}
+						target="_blank"
+						rel="noreferrer"
+					>
+						Manage repository access
+					</Button>
+					{@render disconnectDialog(
+						`Yōkify uninstalls its app from ${github.account} and stops reading your repositories. Functions already deployed keep running. The app itself stays on GitHub until you delete it there.`
+					)}
+				{:else if github?.installUrl}
+					<Button variant="outline" size="sm" href={github.installUrl} data-sveltekit-reload>
+						Finish installing
+					</Button>
+					{@render disconnectDialog(
+						`Yōkify forgets the app it created for ${github.account}. The app itself stays on GitHub until you delete it there.`
+					)}
+				{:else if github}
+					<Button variant="outline" size="sm" href="/api/github/connect" data-sveltekit-reload>
+						Connect GitHub
+					</Button>
+				{/if}
+			</div>
+			{#each ['GitLab', 'Bitbucket'] as name (name)}
 				<div class="flex flex-wrap items-center gap-3 border-t py-3">
 					<div class="min-w-40 flex-1">
-						<div class="font-medium">{g.name}</div>
-						<div class="type-label">
-							{g.connected
-								? `Connected as ${g.account} · ${g.repos} repositories`
-								: 'Not connected'}
-						</div>
+						<div class="font-medium">{name}</div>
+						<div class="type-label">Coming later</div>
 					</div>
-					{#if g.connected}
-						<Button variant="outline" size="sm" onclick={() => (g.connected = false)}>
-							Disconnect
-						</Button>
-					{:else}
-						<Button
-							variant="outline"
-							size="sm"
-							onclick={() => toast(`Opening ${g.name} to authorise Yōkify`)}
-						>
-							Connect {g.name}
-						</Button>
-					{/if}
+					<Button variant="outline" size="sm" disabled>Connect {name}</Button>
 				</div>
 			{/each}
 		</section>
