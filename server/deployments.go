@@ -122,6 +122,10 @@ type functionResponse struct {
 	Source   string          `json:"source"`
 	Settings json.RawMessage `json:"settings"` // what the last deploy used
 
+	// The requests it got in the last 24 hours, null when the router
+	// doesn't count them.
+	Requests24h *int64 `json:"requests24h"`
+
 	// Where the function stands for a rollback. Only GET
 	// /api/functions/{name} fills these in.
 	Live       int64   `json:"live,omitempty"`       // the deployment running now
@@ -130,22 +134,25 @@ type functionResponse struct {
 
 // GetFunctions get-functions
 // @Summary get-functions
-// @Description Every function Yōkify deployed, by name, with the settings of its last deploy.
+// @Description Every function Yōkify deployed, by name, with the settings of its last deploy and its
+// @Description requests in the last 24 hours.
 // @Tags Server
 // @Router /api/functions [GET]
 func (s *Server) GetFunctions(w http.ResponseWriter, r *http.Request) {
 	list, err := s.db.ListFunctions(r.Context())
+	requests := s.requests24h(r.Context())
 	functions := make([]functionResponse, 0, len(list))
 	for _, fn := range list {
-		functions = append(functions, functionResponse{Name: fn.Name, Source: fn.Source, Settings: json.RawMessage(fn.Settings)})
+		functions = append(functions, functionResponse{Name: fn.Name, Source: fn.Source,
+			Settings: json.RawMessage(fn.Settings), Requests24h: requestsOf(requests, fn.Name)})
 	}
 	writeJSON(w, functions, err)
 }
 
 // GetFunction get-function
 // @Summary get-function
-// @Description A function's source, the settings of its last deploy, the deployment running now and those
-// @Description a rollback can return to.
+// @Description A function's source, the settings of its last deploy, its requests in the last 24 hours, the
+// @Description deployment running now and those a rollback can return to.
 // @Tags Server
 // @Param name path string true "function name"
 // @Router /api/functions/{name} [GET]
@@ -159,7 +166,8 @@ func (s *Server) GetFunction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	response := functionResponse{Name: fn.Name, Source: fn.Source, Settings: json.RawMessage(fn.Settings)}
+	response := functionResponse{Name: fn.Name, Source: fn.Source, Settings: json.RawMessage(fn.Settings),
+		Requests24h: requestsOf(s.requests24h(r.Context()), fn.Name)}
 	if choice, err := s.rollbackChoice(r.Context(), fn.Name); err != nil {
 		log.Printf("rollback choice of %s: %v", fn.Name, err)
 	} else {

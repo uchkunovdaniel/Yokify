@@ -17,21 +17,26 @@ import (
 // Builtin is the router that ships with Yōkify: an HTTP reverse proxy that
 // listens on each function's address inside the Yōkify process.
 type Builtin struct {
-	mu     sync.Mutex
-	routes map[string]*route // by function name
+	mu       sync.Mutex
+	routes   map[string]*route        // by function name
+	requests map[string]*atomic.Int64 // requests since TakeRequests, by function name
 }
 
 type route struct {
-	listen string
-	target atomic.Pointer[url.URL]
-	server *http.Server
+	listen   string
+	target   atomic.Pointer[url.URL]
+	server   *http.Server
+	requests *atomic.Int64 // the function's count, kept across its routes
 }
 
-var _ Router = (*Builtin)(nil)
+var (
+	_ Router  = (*Builtin)(nil)
+	_ Counter = (*Builtin)(nil)
+)
 
 // NewBuiltin returns a router with no routes.
 func NewBuiltin() *Builtin {
-	return &Builtin{routes: map[string]*route{}}
+	return &Builtin{routes: map[string]*route{}, requests: map[string]*atomic.Int64{}}
 }
 
 // Set implements Router.
@@ -55,13 +60,22 @@ func (b *Builtin) Set(ctx context.Context, r Route) error {
 	if err != nil {
 		return fmt.Errorf("route %s: %w", r.Function, err)
 	}
-	rt := &route{listen: r.Listen}
+	requests := b.requests[r.Function]
+	if requests == nil {
+		requests = new(atomic.Int64)
+		b.requests[r.Function] = requests
+	}
+	rt := &route{listen: r.Listen, requests: requests}
 	rt.target.Store(target)
+	forward := &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
+		pr.SetURL(rt.target.Load())
+		pr.SetXForwarded()
+	}}
 	rt.server = &http.Server{
-		Handler: &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(rt.target.Load())
-			pr.SetXForwarded()
-		}},
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			rt.requests.Add(1)
+			forward.ServeHTTP(w, req)
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
@@ -86,6 +100,23 @@ func (b *Builtin) Remove(ctx context.Context, function string) error {
 		return nil
 	}
 	return rt.server.Shutdown(ctx)
+}
+
+// TakeRequests implements Counter. A removed function's last requests are
+// still returned once.
+func (b *Builtin) TakeRequests() map[string]int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	counts := map[string]int64{}
+	for name, requests := range b.requests {
+		if n := requests.Swap(0); n > 0 {
+			counts[name] = n
+		}
+		if b.routes[name] == nil {
+			delete(b.requests, name)
+		}
+	}
+	return counts
 }
 
 // Close stops every route, letting requests in flight finish until ctx ends.

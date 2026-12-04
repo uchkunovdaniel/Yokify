@@ -9,7 +9,7 @@ export const load = async ({ fetch, params, depends }) => {
 		const c = list.find((c) => c.Names?.includes(params.name) || c.Id.startsWith(params.name));
 		const name = c ? toRow(c).name : null;
 		const last = name ? await saved(fetch, name) : null;
-		const fn = c ? toRow(c, last?.settings.address) : null;
+		const fn = c ? toRow(c, last) : null;
 		return {
 			fn,
 			history: name ? await history(fetch, name) : [],

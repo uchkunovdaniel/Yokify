@@ -1,3 +1,4 @@
+import type { SavedFunction } from '#lib/deployments.js';
 import type { Fn, Status } from '#lib/types.js';
 
 export type Row = Pick<
@@ -50,9 +51,11 @@ export function isNextVersion(c: Container, functions: Map<string, unknown>): bo
 	return name.endsWith('-next') && !functions.has(name) && functions.has(base);
 }
 
-// address is the function's saved address, when Yōkify deployed it. Without
-// one, the function is reached on the container's own published port.
-export function toRow(c: Container, address?: string): Row {
+// saved is the function as Yōkify recorded it, when Yōkify deployed it: its
+// address and request count. Without an address, the function is reached on
+// the container's own published port.
+export function toRow(c: Container, saved?: SavedFunction | null): Row {
+	const address = saved?.settings.address;
 	const port = c.Ports?.find((p) => p.host_port > 0);
 	const own = port ? `localhost:${port.host_port}` : null;
 	return {
@@ -60,7 +63,7 @@ export function toRow(c: Container, address?: string): Row {
 		status: toStatus(c.State),
 		image: c.Image,
 		address: c.State === 'running' ? (address ? browserAddress(address) : own) : null,
-		requests24h: null,
+		requests24h: saved?.requests24h ?? null,
 		lastDeploy: ago(c.Created),
 		id: c.Id
 	};
