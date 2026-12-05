@@ -16,6 +16,7 @@
 	import {
 		deployRepository,
 		detectRepository,
+		getBranches,
 		getGitHub,
 		getRepositories,
 		type RepoDetection,
@@ -91,9 +92,39 @@
 		}
 	}
 
+	// The chosen repository's branches, its default branch first. When they
+	// can't be listed, the branch is typed instead.
+	type Branches =
+		{ kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ready'; list: string[] };
+	let branches = $state<Branches | null>(null);
+	let branchSeq = 0; // the newest repository's list wins
+	async function loadBranches(r: Repository) {
+		const seq = ++branchSeq;
+		branches = { kind: 'loading' };
+		try {
+			const list = await getBranches(fetch, r.fullName);
+			if (seq !== branchSeq) return;
+			const rest = list.filter((b) => b !== r.defaultBranch);
+			branches = {
+				kind: 'ready',
+				list: rest.length < list.length ? [r.defaultBranch, ...rest] : list
+			};
+		} catch (e) {
+			if (seq === branchSeq) branches = { kind: 'failed', message: (e as Error).message };
+		}
+	}
+
+	function pickBranch(b: string) {
+		branch = b;
+		void checkRepo();
+	}
+
 	function pickRepo(fullName: string) {
 		const r = repos?.kind === 'ready' ? repos.list.find((x) => x.fullName === fullName) : undefined;
-		if (r) branch = r.defaultBranch;
+		if (r) {
+			branch = r.defaultBranch;
+			void loadBranches(r);
+		}
 		if (!name.trim() || name === autoName) name = autoName = slug(fullName.split('/')[1] ?? '');
 		void checkRepo(fullName);
 	}
@@ -389,7 +420,42 @@
 					</div>
 					<div class="flex flex-col gap-2">
 						<Label for="branch">Branch</Label>
-						<Input id="branch" class="type-mono" bind:value={branch} onchange={() => checkRepo()} />
+						{#if branches?.kind === 'failed'}
+							<Input
+								id="branch"
+								class="type-mono"
+								bind:value={branch}
+								onchange={() => checkRepo()}
+							/>
+							<span class="type-label">
+								Can't list the branches: {branches.message} Type the branch instead.
+							</span>
+						{:else}
+							<Select.Root type="single" value={branch} onValueChange={pickBranch}>
+								<Select.Trigger
+									id="branch"
+									class="type-mono w-full"
+									disabled={branches?.kind !== 'ready' || !branches.list.length}
+								>
+									<span class="truncate">
+										{!branches
+											? '—'
+											: branches.kind === 'loading'
+												? 'Loading…'
+												: branches.list.length
+													? branch
+													: 'No branches yet'}
+									</span>
+								</Select.Trigger>
+								<Select.Content>
+									{#if branches?.kind === 'ready'}
+										{#each branches.list as b (b)}
+											<Select.Item value={b} class="type-mono">{b}</Select.Item>
+										{/each}
+									{/if}
+								</Select.Content>
+							</Select.Root>
+						{/if}
 					</div>
 				</div>
 				<p class={['type-label', !checking && 'sr-only']} role="status">

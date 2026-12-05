@@ -33,6 +33,11 @@ export function getRepositories(f: typeof fetch) {
 	return api<Repository[]>(f, '/github/repositories');
 }
 
+/** The repository's branch names, in alphabetical order, as GET /api/github/branches sends them. */
+export function getBranches(f: typeof fetch, repo: string) {
+	return api<string[]>(f, `/github/branches?repo=${encodeURIComponent(repo)}`);
+}
+
 /** Deploys a branch's newest commit, passing each line of the build to onLog. Returns the new container's ID. */
 export function deployRepository(
 	f: typeof fetch,
