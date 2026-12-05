@@ -4,6 +4,8 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import BuildSettings from '#lib/components/build-settings.svelte';
+	import EnvEditor from '#lib/components/env-editor.svelte';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js';
@@ -11,19 +13,19 @@
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.js';
 	import { buildFolder, folderForm } from '#lib/folder.js';
-	import { deployRepository, getGitHub, getRepositories, type Repository } from '#lib/github.js';
+	import {
+		deployRepository,
+		detectRepository,
+		getGitHub,
+		getRepositories,
+		type RepoDetection,
+		type Repository
+	} from '#lib/github.js';
+	import { envProblem, toApiEnv, type EnvRow } from '#lib/env.js';
 	import LogView from '#lib/components/log-view.svelte';
-	import type { LogLine } from '#lib/types.js';
+	import type { LogLine, Plan } from '#lib/types.js';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 
-	/** Yōkipack's build settings. An empty field means "none". */
-	type Plan = {
-		Image: string;
-		InstallFiles: string[] | null;
-		Install: string;
-		Build: string;
-		Run: string;
-	};
 	type Detection = { containerfile: string; detected: boolean; plan: Plan };
 
 	let repo = $state('');
@@ -35,6 +37,13 @@
 	let source = $state('image');
 	let creating = $state(false);
 	let branch = $state('');
+	let envRows = $state<EnvRow[]>([]);
+
+	// What Yōkipack found in the chosen repository's branch.
+	let gitDetection = $state<RepoDetection | null>(null);
+	let gitPlan = $state<Plan | null>(null);
+	let checking = $state(false);
+	let checkError = $state('');
 
 	// What Yōkipack found in the picked folder.
 	let detecting = $state(false);
@@ -86,16 +95,37 @@
 		const r = repos?.kind === 'ready' ? repos.list.find((x) => x.fullName === fullName) : undefined;
 		if (r) branch = r.defaultBranch;
 		if (!name.trim() || name === autoName) name = autoName = slug(fullName.split('/')[1] ?? '');
+		void checkRepo(fullName);
+	}
+
+	let checkSeq = 0; // a newer check wins over an older one still on its way
+	let checkingFor = $state('');
+	async function checkRepo(repoName = repo) {
+		if (!repoName || !branch.trim()) {
+			checkSeq++;
+			checking = false;
+			checkError = '';
+			gitDetection = gitPlan = null;
+			return;
+		}
+		const seq = ++checkSeq;
+		checkingFor = `${repoName} · ${branch.trim()}`;
+		checking = true;
+		checkError = '';
+		gitDetection = gitPlan = null;
+		try {
+			const d = await detectRepository(fetch, repoName, branch.trim());
+			if (seq !== checkSeq) return;
+			gitDetection = d;
+			gitPlan = d.containerfile ? null : { ...d.plan };
+		} catch (e) {
+			if (seq === checkSeq) checkError = (e as Error).message;
+		} finally {
+			if (seq === checkSeq) checking = false;
+		}
 	}
 	const portDetected = '';
 	const yokipackPort = '8080'; // Yōkipack's default when no port is given
-
-	const fields = [
-		{ key: 'Image', label: 'Image' },
-		{ key: 'Install', label: 'Install' },
-		{ key: 'Build', label: 'Build' },
-		{ key: 'Run', label: 'Run' }
-	] as const;
 
 	const folder = $derived(files[0]?.webkitRelativePath.split('/')[0] ?? '');
 
@@ -132,10 +162,15 @@
 	}
 
 	// Keep the Dockerfile preview in step with the settings, rendered by Yōkipack.
+	const buildEnv = $derived(envRows.some((r) => r.name.trim() !== ''));
 	let renders = 0;
 	$effect(() => {
 		if (!plan || detection?.containerfile) return;
-		const body = JSON.stringify({ plan, port: Number(port) || 0 });
+		const body = JSON.stringify({
+			plan,
+			port: Number(port) || 0,
+			buildEnv
+		});
 		const id = ++renders;
 		const timer = setTimeout(async () => {
 			try {
@@ -154,6 +189,7 @@
 
 	function fromImage() {
 		const containerPort = Number(port);
+		const { env, secrets } = toApiEnv(envRows);
 		return api<{ Id: string }>(fetch, '/containers', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -161,6 +197,8 @@
 				image: image.trim(),
 				name: name.trim(),
 				ports: containerPort ? [{ HostIP: '127.0.0.1', ContainerPort: containerPort }] : [],
+				env: Object.fromEntries(Object.entries(env).filter(([, v]) => v !== null)),
+				secrets,
 				start: true
 			})
 		});
@@ -171,6 +209,11 @@
 		body.append('name', fnName);
 		if (port) body.append('port', port);
 		if (!detection?.containerfile) body.append('plan', JSON.stringify(plan));
+		if (envRows.some((r) => r.name.trim())) {
+			const { env, secrets } = toApiEnv(envRows);
+			body.append('env', JSON.stringify(env));
+			body.append('secrets', JSON.stringify(secrets));
+		}
 		buildLog = [];
 		addLog('info', 'Uploading the folder');
 		const id = await buildFolder(fetch, body, (line) => addLog('info', line));
@@ -180,9 +223,16 @@
 	async function fromGit(fnName: string) {
 		buildLog = [];
 		addLog('info', `Deploying ${repo} · ${branch.trim()}`);
+		const req = {
+			repo,
+			branch: branch.trim(),
+			name: fnName,
+			port: Number(port || yokipackPort),
+			plan: gitPlan ?? undefined
+		};
 		const id = await deployRepository(
 			fetch,
-			{ repo, branch: branch.trim(), name: fnName, port: Number(port || yokipackPort) },
+			envRows.some((r) => r.name.trim()) ? { ...req, ...toApiEnv(envRows) } : req,
 			(line) => addLog('info', line)
 		);
 		return { Id: id };
@@ -194,6 +244,16 @@
 			toast.error('Choose a repository and a branch first.');
 			return;
 		}
+		if (source === 'git') {
+			if (checking) {
+				toast.error('Wait for the repository check to finish.');
+				return;
+			}
+			if (gitPlan && (!gitPlan.Image.trim() || !gitPlan.Run.trim())) {
+				toast.error('Enter at least the image and the run command.');
+				return;
+			}
+		}
 		if (source === 'folder') {
 			if (!detection) {
 				toast.error('Choose a project folder first.');
@@ -203,6 +263,11 @@
 				toast.error(preview.error);
 				return;
 			}
+		}
+		const problem = envProblem(envRows);
+		if (problem) {
+			toast.error(problem);
+			return;
 		}
 		const fnName =
 			name.trim() ||
@@ -323,9 +388,31 @@
 					</div>
 					<div class="flex flex-col gap-2">
 						<Label for="branch">Branch</Label>
-						<Input id="branch" class="type-mono" bind:value={branch} />
+						<Input id="branch" class="type-mono" bind:value={branch} onchange={() => checkRepo()} />
 					</div>
 				</div>
+				<p class={['type-label', !checking && 'sr-only']} role="status">
+					{#if checking}Checking {checkingFor}…{/if}
+				</p>
+				{#if checkError}
+					<div class="flex items-center justify-between gap-3 rounded-lg border p-4">
+						<p class="text-muted-foreground">{checkError}</p>
+						<Button type="button" variant="ghost" size="sm" onclick={() => checkRepo()}>
+							Try again
+						</Button>
+					</div>
+				{:else if gitDetection?.containerfile}
+					<p class="text-muted-foreground">
+						Built with the repository's own {gitDetection.containerfile}. Its newest commit is
+						<span class="type-mono">{gitDetection.commit.slice(0, 7)}</span>
+						{gitDetection.commitMessage}.
+					</p>
+				{:else if gitPlan && gitDetection}
+					<BuildSettings
+						bind:plan={gitPlan}
+						detected={gitDetection.detected ? gitDetection.plan : null}
+					/>
+				{/if}
 			{/if}
 		{:else}
 			<div class="flex flex-col gap-2">
@@ -364,39 +451,7 @@
 			</div>
 
 			{#if plan && detection && !detection.containerfile}
-				<section class="flex flex-col">
-					<h2 class="type-heading">Build settings</h2>
-					<p class="mt-1 mb-3 max-w-[60ch] text-muted-foreground">
-						{detection.detected
-							? "Yōkipack's suggestions for this project. Change anything that's off."
-							: "Yōkipack doesn't know this kind of project yet. Enter at least the image and the run command."}
-					</p>
-					{#each fields as f (f.key)}
-						<div
-							class="grid grid-cols-[96px_minmax(0,1fr)_72px] items-center gap-3 border-b py-2.5"
-						>
-							<Label for="plan-{f.key}">{f.label}</Label>
-							<Input id="plan-{f.key}" class="type-mono h-7" bind:value={plan[f.key]} />
-							{#if !detection.detected}
-								<span></span>
-							{:else if plan[f.key] === detection.plan[f.key]}
-								<Badge class="bg-teal-tint text-teal">Detected</Badge>
-							{:else}
-								<span class="type-label">Edited</span>
-							{/if}
-						</div>
-					{/each}
-					<div class="mt-3">
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							onclick={() => detection && (plan = { ...detection.plan })}
-						>
-							Reset to detected
-						</Button>
-					</div>
-				</section>
+				<BuildSettings bind:plan detected={detection.detected ? detection.plan : null} />
 
 				<section class="flex flex-col gap-2">
 					<h2 class="type-label tracking-wider uppercase">Dockerfile preview</h2>
@@ -440,10 +495,18 @@
 			</div>
 		</div>
 
+		<section class="flex flex-col gap-2">
+			<h2 class="type-heading">Environment variables</h2>
+			<p class="max-w-[60ch] text-muted-foreground">
+				Passed to the build as a .env file and to the container. Secrets stay hidden in Yōkify.
+			</p>
+			<EnvEditor bind:rows={envRows} />
+		</section>
+
 		{#if source === 'git'}
 			<p class="text-muted-foreground">
 				Yōkify downloads the branch's newest commit and builds it with the repository's own
-				Containerfile or Dockerfile, or with what Yōkipack detects.
+				Containerfile or Dockerfile, or with the build settings above.
 			</p>
 		{/if}
 		<div class="flex gap-2">

@@ -1,0 +1,45 @@
+/** One environment variable as the editors show it. */
+export interface EnvRow {
+	name: string;
+	value: string;
+	secret: boolean;
+	saved?: boolean; // a saved secret whose value wasn't read: sent as null to keep it
+}
+
+export const envName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** The rows as the API takes them. Rows without a name are left out. */
+export function toApiEnv(rows: EnvRow[]) {
+	const env: Record<string, string | null> = {};
+	const secrets: string[] = [];
+	for (const r of rows) {
+		const name = r.name.trim();
+		if (!name) continue;
+		env[name] = r.saved ? null : r.value;
+		if (r.secret) secrets.push(name);
+	}
+	return { env, secrets };
+}
+
+/** The first problem with the rows, or '' when they can be saved. */
+export function envProblem(rows: EnvRow[]): string {
+	const seen = new Set<string>();
+	for (const r of rows) {
+		const name = r.name.trim();
+		if (!name) continue;
+		if (!envName.test(name)) return `${name} isn't a valid variable name`;
+		if (seen.has(name)) return `${name} is there twice`;
+		seen.add(name);
+	}
+	return '';
+}
+
+/** Saved settings as rows. Secrets come with their value unread. */
+export function fromSettings(env: Record<string, string> = {}, secrets: string[] = []): EnvRow[] {
+	return Object.keys(env)
+		.sort()
+		.map((name) => {
+			const secret = secrets.includes(name);
+			return { name, value: secret ? '' : env[name], secret, saved: secret };
+		});
+}
