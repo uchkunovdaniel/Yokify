@@ -151,4 +151,4 @@ swag init
 
 ## Лиценз
 
-[MIT](LICENSE) © 2026 Daniel Uchkunov
+[GPL](LICENSE) © 2026 Daniel Uchkunov
