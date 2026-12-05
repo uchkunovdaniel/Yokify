@@ -291,8 +291,8 @@ github.com/tchap/go-patricia/v2 v2.3.3 h1:xfNEsODumaEcCcY3gI0hYPZ/PcpVv5ju6RMAhg
 github.com/tchap/go-patricia/v2 v2.3.3/go.mod h1:VZRHKAb53DLaG+nA9EaYYiaEx6YztwDlLElMsnSHD4k=
 github.com/tonistiigi/dchapes-mode v0.0.0-20250318174251-73d941a28323 h1:r0p7fK56l8WPequOaR3i9LBqfPtEdXIQbUTzT55iqT4=
 github.com/tonistiigi/dchapes-mode v0.0.0-20250318174251-73d941a28323/go.mod h1:3Iuxbr0P7D3zUzBMAZB+ois3h/et0shEz0qApgHYGpY=
-github.com/uchkunovdaniel/yokipack v1.0.2 h1:QH1BfGs4aX0CY44ubXpZHlrF7FBsJl02w37HMUJY8mM=
-github.com/uchkunovdaniel/yokipack v1.0.2/go.mod h1:/I/2itPWbU0kSwkLFa7Azy64iOPc6noxPDGb5WyG0uk=
+github.com/uchkunovdaniel/yokipack v1.0.3 h1:Ekw33xSZItQCW8BXNYc7I4slctaA6rFD05RMCDY/Vvg=
+github.com/uchkunovdaniel/yokipack v1.0.3/go.mod h1:/I/2itPWbU0kSwkLFa7Azy64iOPc6noxPDGb5WyG0uk=
 github.com/ulikunitz/xz v0.5.17 h1:flR0y/x1hgM8EGV1AW3Xll6T413G0glV8UfBwR617V4=
 github.com/ulikunitz/xz v0.5.17/go.mod h1:H9Rt/W6/Qj27PGauhQc6nfCDy7vHpzsOThBSaYDoEhw=
 github.com/varlink/go v0.4.1-0.20261015173642-c935be0c53f7 h1:pl46d1ZU17758S4EQhns0po6ZPtX+EdHgMPd1uvjia4=

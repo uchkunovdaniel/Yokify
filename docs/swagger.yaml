@@ -21,6 +21,7 @@ definitions:
       env:
         additionalProperties:
           type: string
+        description: left out, the saved variables are kept; null keeps a saved value
         type: object
       image:
         type: string
@@ -30,23 +31,51 @@ definitions:
         items:
           $ref: '#/definitions/podman.PortMapping'
         type: array
+      secrets:
+        items:
+          type: string
+        type: array
       start:
         type: boolean
     required:
     - image
     type: object
+  server.envUpdate:
+    properties:
+      env:
+        additionalProperties:
+          type: string
+        type: object
+      secrets:
+        items:
+          type: string
+        type: array
+    type: object
   server.gitDeployRequest:
     properties:
       branch:
         type: string
+      env:
+        additionalProperties:
+          type: string
+        description: left out, the saved variables are kept; null keeps a saved value
+        type: object
       name:
         type: string
+      plan:
+        description: Yōkipack's plan as edited; left out, Yōkipack detects it
+        type: object
       port:
         description: the port the app listens on, 0 for none
         type: integer
       repo:
         description: owner/name
         type: string
+      secrets:
+        description: the names in env whose values the API hides
+        items:
+          type: string
+        type: array
     type: object
   server.renderRequest:
     type: object
@@ -150,6 +179,15 @@ paths:
         in: formData
         name: plan
         type: string
+      - description: environment variables as a JSON object, where null keeps a saved
+          value; left out, the saved ones are kept
+        in: formData
+        name: env
+        type: string
+      - description: JSON array of the variable names whose values the API hides
+        in: formData
+        name: secrets
+        type: string
       responses: {}
       summary: create-container-from-folder
       tags:
@@ -236,8 +274,9 @@ paths:
   /api/functions/{name}/deploy:
     post:
       description: |-
-        Deploys an image function again with the settings of its last deploy, pulling the image first.
-        Folder functions are deployed again by uploading the folder to /api/containers/build.
+        Deploys an image function again with the settings of its last deploy, pulling the image first, and a Git
+        function from its branch's newest commit, streaming the build. Folder functions are deployed again by
+        uploading the folder to /api/containers/build.
       parameters:
       - description: function name
         in: path
@@ -246,6 +285,64 @@ paths:
         type: string
       responses: {}
       summary: redeploy-function
+      tags:
+      - Server
+  /api/functions/{name}/env:
+    put:
+      description: Replaces the function's environment variables. They apply on its
+        next deploy.
+      parameters:
+      - description: function name
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: variables; null keeps a saved value
+        in: body
+        name: variables
+        required: true
+        schema:
+          $ref: '#/definitions/server.envUpdate'
+      responses: {}
+      summary: put-variables
+      tags:
+      - Server
+  /api/functions/{name}/env/{key}:
+    get:
+      description: One environment variable's value, secret or not, as plain text.
+      parameters:
+      - description: function name
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: variable name
+        in: path
+        name: key
+        required: true
+        type: string
+      responses: {}
+      summary: get-variable
+      tags:
+      - Server
+  /api/functions/{name}/plan:
+    put:
+      description: Replaces the Yōkipack plan a folder or Git function is built with.
+        It applies on its next deploy.
+      parameters:
+      - description: function name
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: the Yōkipack plan
+        in: body
+        name: plan
+        required: true
+        schema:
+          type: object
+      responses: {}
+      summary: put-plan
       tags:
       - Server
   /api/functions/{name}/rollback:
@@ -274,8 +371,12 @@ paths:
         Downloads the newest commit of a GitHub branch, builds it and deploys it, streaming the build like
         /api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan
         Yōkipack detects, which is saved with the function.
+        A plan in the request replaces the detected one, and env and secrets set the function's variables,
+        which are kept when the request leaves env out. A null value keeps that variable's saved value.
+        The repository's own Containerfile or Dockerfile wins over a plan.
       parameters:
-      - description: repository, branch, function name and port
+      - description: repository, branch, function name, port, and optionally plan,
+          env and secrets
         in: body
         name: request
         required: true
@@ -310,6 +411,22 @@ paths:
         made, it goes on to install it, or back to Settings.
       responses: {}
       summary: connect-github
+      tags:
+      - GitHub
+  /api/github/detect:
+    post:
+      description: |-
+        Downloads the newest commit of a GitHub branch and asks Yōkipack for its build settings, as
+        /api/yokipack/detect does for a folder.
+      parameters:
+      - description: repo (owner/name) and branch
+        in: body
+        name: request
+        required: true
+        schema:
+          type: object
+      responses: {}
+      summary: detect-repository
       tags:
       - GitHub
   /api/github/installed:

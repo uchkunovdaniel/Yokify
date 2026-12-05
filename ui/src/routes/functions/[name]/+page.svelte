@@ -4,7 +4,6 @@
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
@@ -16,12 +15,15 @@
 	import StatusDot from '#lib/components/status-dot.svelte';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import LogView from '#lib/components/log-view.svelte';
-	import { type LogLine } from '#lib/types.js';
+	import BuildSettings from '#lib/components/build-settings.svelte';
+	import EnvEditor from '#lib/components/env-editor.svelte';
+	import { type LogLine, type Plan } from '#lib/types.js';
 	import { goto, invalidate } from '$app/navigation';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 
 	import { api } from '#lib/api.js';
-	import { buildFolder, folderForm } from '#lib/folder.js';
+	import { buildFolder, folderForm, streamBuild } from '#lib/folder.js';
+	import { envProblem, fromSettings, toApiEnv, type EnvRow } from '#lib/env.js';
 
 	let { data } = $props();
 	const fn = $derived(data.fn);
@@ -58,6 +60,15 @@
 	function deploy() {
 		if (!fn || !data.saved) return;
 		if (data.saved.source === 'folder') folderPicker?.click();
+		else if (data.saved.source === 'git')
+			void deployAgain(() =>
+				streamBuild(
+					fetch,
+					`/functions/${encodeURIComponent(fn.name)}/deploy`,
+					{ method: 'POST' },
+					() => {}
+				)
+			);
 		else
 			void deployAgain(() =>
 				api(fetch, `/functions/${encodeURIComponent(fn.name)}/deploy`, { method: 'POST' })
@@ -103,7 +114,10 @@
 			toast.success(`${labels.done} ${fn.name}`, { id });
 			await invalidate('app:containers');
 		} catch (e) {
-			toast.error((e as Error).message, { id });
+			const message = (e as Error).message;
+			// "Already on a1b2c3d" is not a failure: there is nothing new to deploy.
+			if (message.startsWith('Already on')) toast(message, { id });
+			else toast.error(message, { id });
 		} finally {
 			deploying = false;
 		}
@@ -141,36 +155,110 @@
 	const history = $derived(data.history);
 	let log = $state({ lines: [] as LogLine[], paused: true });
 
-	// Build settings suggested by Yōkipack. "Detected" until someone edits the value.
-	const detected = { image: '', install: '', build: '', port: '', run: '' };
+	// The editors work on copies of the saved settings. A refresh hands over new
+	// objects with the same content, which must not replace unsaved edits, so the
+	// copies are seeded again only when the saved content changes.
+	const planKey = $derived(JSON.stringify(data.saved?.settings.plan ?? null));
+	let plan = $state<Plan | null>(null);
+	$effect(() => {
+		void planKey;
+		const saved = untrack(() => data.saved?.settings.plan ?? null);
+		plan = saved ? { ...saved } : null;
+	});
+	let savingPlan = $state(false);
+	let preview = $state('');
 
-	let build = $state(untrack(() => ({ ...detected })));
-	const fields = [
-		{ key: 'image', label: 'Image' },
-		{ key: 'install', label: 'Install' },
-		{ key: 'build', label: 'Build' },
-		{ key: 'port', label: 'Port' },
-		{ key: 'run', label: 'Run' }
-	] as const;
+	// Keep the Dockerfile preview in step with the settings, rendered by Yōkipack.
+	const buildEnv = $derived(Object.keys(data.saved?.settings.env ?? {}).length > 0);
+	const savedPort = $derived(data.saved?.settings.port ?? 0);
+	let renders = 0;
+	$effect(() => {
+		if (!plan) return;
+		const body = JSON.stringify({ plan, port: savedPort, buildEnv });
+		const id = ++renders;
+		const timer = setTimeout(async () => {
+			try {
+				const res = await api<{ dockerfile: string }>(fetch, '/yokipack/render', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body
+				});
+				if (id === renders) preview = res.dockerfile;
+			} catch (e) {
+				if (id === renders) preview = (e as Error).message;
+			}
+		}, 300);
+		return () => clearTimeout(timer);
+	});
 
-	const dockerfile = $derived(
-		[
-			`FROM ${build.image}`,
-			'WORKDIR /app',
-			'COPY package.json package-lock.json ./',
-			`RUN ${build.install}`,
-			'COPY . .',
-			`RUN ${build.build}`,
-			`ENV PORT=${build.port}`,
-			`EXPOSE ${build.port}`,
-			`CMD ${build.run}`
-		].join('\n')
-	);
+	async function savePlan() {
+		if (!fn) return;
+		savingPlan = true;
+		try {
+			await api(fetch, `/functions/${encodeURIComponent(fn.name)}/plan`, {
+				method: 'PUT',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(plan)
+			});
+			toast('Saved build settings', { description: 'It applies on the next deploy.' });
+			await invalidate('app:containers');
+		} catch (e) {
+			toast.error((e as Error).message);
+		} finally {
+			savingPlan = false;
+		}
+	}
 
 	let autoStop = $state(false);
 	let idleAfter = $state('15');
 
-	let env = $state<{ key: string; value: string; secret: boolean; shown: boolean }[]>([]);
+	const envKey = $derived(
+		JSON.stringify([data.saved?.settings.env ?? {}, data.saved?.settings.secrets ?? []])
+	);
+	let envRows = $state<EnvRow[]>([]);
+	$effect(() => {
+		void envKey;
+		envRows = untrack(() => fromSettings(data.saved?.settings.env, data.saved?.settings.secrets));
+	});
+	let savingEnv = $state(false);
+
+	// The answer is the plain value, not JSON, so this doesn't go through api().
+	async function reveal(name: string) {
+		let res: Response;
+		try {
+			res = await fetch(
+				`/api/functions/${encodeURIComponent(fn!.name)}/env/${encodeURIComponent(name)}`
+			);
+		} catch {
+			throw new Error('The Yōkify server is not running.');
+		}
+		const text = await res.text();
+		if (!res.ok) throw new Error(text.trim() || `The server answered ${res.status}.`);
+		return text;
+	}
+
+	async function saveEnv() {
+		if (!fn) return;
+		const problem = envProblem(envRows);
+		if (problem) {
+			toast.error(problem);
+			return;
+		}
+		savingEnv = true;
+		try {
+			await api(fetch, `/functions/${encodeURIComponent(fn.name)}/env`, {
+				method: 'PUT',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(toApiEnv(envRows))
+			});
+			toast('Saved variables', { description: 'It applies on the next deploy.' });
+			await invalidate('app:containers');
+		} catch (e) {
+			toast.error((e as Error).message);
+		} finally {
+			savingEnv = false;
+		}
+	}
 </script>
 
 {#if fn}
@@ -392,40 +480,55 @@
 			</section>
 		</Tabs.Content>
 
-		<!-- Build: settings suggested by Yōkipack -->
+		<!-- Build -->
 		<Tabs.Content value="build" class="grid gap-8 p-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-			<form
-				class="flex flex-col"
-				onsubmit={(e) => {
-					e.preventDefault();
-					toast('Saved build settings', { description: 'Deploy to apply' });
-				}}
-			>
-				<p class="mb-4 max-w-[60ch] text-muted-foreground">
-					Yōkipack's suggestions for this project.
+			{#if data.saved?.source === 'image' || !data.saved}
+				<p class="text-muted-foreground">
+					{fn.name} runs the image
+					<span class="type-mono">{data.saved?.settings.image ?? fn.image}</span>. It has no build
+					settings.
 				</p>
-				{#each fields as f (f.key)}
-					<div class="grid grid-cols-[96px_minmax(0,1fr)_72px] items-center gap-3 border-b py-2.5">
-						<Label for={f.key}>{f.label}</Label>
-						<Input id={f.key} class="type-mono h-7" bind:value={build[f.key]} />
-						{#if build[f.key] === detected[f.key]}
-							<Badge class="bg-teal-tint text-teal">Detected</Badge>
-						{:else}
-							<span class="type-label">Edited</span>
-						{/if}
-					</div>
-				{/each}
-				<div class="mt-5 flex gap-2">
-					<Button type="submit">Save</Button>
-					<Button variant="outline" type="button" onclick={() => (build = { ...detected })}>
-						Reset to detected
-					</Button>
+			{:else if !plan}
+				<div class="flex flex-col gap-3">
+					<p class="text-muted-foreground">
+						Built with the project's own Containerfile or Dockerfile.
+					</p>
+					{#if buildEnv}
+						<p class="text-muted-foreground">
+							To read the variables while building, mount them in its Dockerfile:
+						</p>
+						<pre
+							class="type-mono overflow-x-auto rounded-lg border bg-surface p-4">RUN --mount=type=secret,id=env,target=/app/.env npm run build</pre>
+					{/if}
 				</div>
-			</form>
-			<section class="flex flex-col gap-2">
-				<h2 class="type-label tracking-wider uppercase">Dockerfile preview</h2>
-				<pre class="type-mono overflow-x-auto rounded-lg border bg-surface p-4">{dockerfile}</pre>
-			</section>
+			{:else}
+				<form
+					class="flex flex-col gap-5"
+					onsubmit={(e) => {
+						e.preventDefault();
+						void savePlan();
+					}}
+				>
+					<BuildSettings
+						bind:plan
+						detected={null}
+						description="The steps the next deploy builds the image with. Changes apply on the next deploy."
+					/>
+					<div>
+						<Button type="submit" disabled={savingPlan}>
+							{savingPlan ? 'Saving…' : 'Save'}
+						</Button>
+					</div>
+				</form>
+				<section class="flex flex-col gap-2">
+					<h2 id="dockerfile-preview" class="type-label tracking-wider uppercase">
+						Dockerfile preview
+					</h2>
+					<pre
+						aria-labelledby="dockerfile-preview"
+						class="type-mono overflow-x-auto rounded-lg border bg-surface p-4">{preview}</pre>
+				</section>
+			{/if}
 		</Tabs.Content>
 
 		<!-- Logs -->
@@ -444,37 +547,22 @@
 
 		<!-- Environment -->
 		<Tabs.Content value="environment" class="flex max-w-3xl flex-col gap-4 p-6">
-			<p class="text-muted-foreground">
-				Variables are passed to the container on the next deploy. Secrets stay hidden until you show
-				them.
-			</p>
-			<Table.Root>
-				<Table.Header>
-					<Table.Row class="hover:bg-transparent">
-						<Table.Head class="type-label">Name</Table.Head>
-						<Table.Head class="type-label">Value</Table.Head>
-						<Table.Head><span class="sr-only">Actions</span></Table.Head>
-					</Table.Row>
-				</Table.Header>
-				<Table.Body>
-					{#each env as v (v.key)}
-						<Table.Row class="h-11">
-							<Table.Cell class="type-mono">{v.key}</Table.Cell>
-							<Table.Cell class="type-mono text-muted-foreground">
-								{v.shown ? v.value : '••••••••••••'}
-							</Table.Cell>
-							<Table.Cell class="text-right">
-								{#if v.secret}
-									<Button variant="ghost" size="sm" onclick={() => (v.shown = !v.shown)}>
-										{v.shown ? 'Hide' : 'Show'}
-									</Button>
-								{/if}
-							</Table.Cell>
-						</Table.Row>
-					{/each}
-				</Table.Body>
-			</Table.Root>
-			<div><Button variant="outline">Add variable</Button></div>
+			{#if data.saved}
+				<p class="text-muted-foreground">
+					Variables reach the build as a .env file and the container as its environment, on the next
+					deploy. Secrets stay hidden until you show them.
+				</p>
+				<EnvEditor bind:rows={envRows} {reveal} />
+				<div>
+					<Button disabled={savingEnv} onclick={saveEnv}>
+						{savingEnv ? 'Saving…' : 'Save'}
+					</Button>
+				</div>
+			{:else}
+				<p class="text-muted-foreground">
+					Yōkify didn't deploy this container, so it has no saved variables.
+				</p>
+			{/if}
 		</Tabs.Content>
 	</Tabs.Root>
 {:else}

@@ -1,5 +1,6 @@
 import { api } from '#lib/api.js';
 import { streamBuild } from '#lib/folder.js';
+import type { Plan } from '#lib/types.js';
 
 /** The GitHub connection, as GET /api/github sends it. */
 export interface GitHubState {
@@ -35,7 +36,15 @@ export function getRepositories(f: typeof fetch) {
 /** Deploys a branch's newest commit, passing each line of the build to onLog. Returns the new container's ID. */
 export function deployRepository(
 	f: typeof fetch,
-	req: { repo: string; branch: string; name: string; port: number },
+	req: {
+		repo: string;
+		branch: string;
+		name: string;
+		port: number;
+		plan?: Plan;
+		env?: Record<string, string | null>;
+		secrets?: string[];
+	},
 	onLog: (line: string) => void
 ) {
 	return streamBuild(
@@ -44,4 +53,21 @@ export function deployRepository(
 		{ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req) },
 		onLog
 	);
+}
+
+/** What Yōkipack makes of a branch's newest commit. */
+export interface RepoDetection {
+	containerfile: string;
+	detected: boolean;
+	plan: Plan;
+	commit: string;
+	commitMessage: string;
+}
+
+export function detectRepository(f: typeof fetch, repo: string, branch: string) {
+	return api<RepoDetection>(f, '/github/detect', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ repo, branch })
+	});
 }

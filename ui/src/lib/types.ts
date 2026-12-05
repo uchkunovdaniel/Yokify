@@ -40,3 +40,12 @@ export interface LogLine {
 export function sourceLabel(s: Source): string {
 	return s.kind === 'git' ? `${s.provider} · ${s.repo} · ${s.branch}` : s.path;
 }
+
+/** Yōkipack's build settings. An empty field means "none". */
+export type Plan = {
+	Image: string;
+	InstallFiles: string[] | null;
+	Install: string;
+	Build: string;
+	Run: string;
+};

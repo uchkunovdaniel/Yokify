@@ -87,6 +87,18 @@ const docTemplate = `{
                         "description": "Yōkipack plan as JSON, required when the folder has no Containerfile or Dockerfile",
                         "name": "plan",
                         "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "environment variables as a JSON object, where null keeps a saved value; left out, the saved ones are kept",
+                        "name": "env",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "JSON array of the variable names whose values the API hides",
+                        "name": "secrets",
+                        "in": "formData"
                     }
                 ],
                 "responses": {}
@@ -217,14 +229,14 @@ const docTemplate = `{
         },
         "/api/functions/git": {
             "post": {
-                "description": "Downloads the newest commit of a GitHub branch, builds it and deploys it, streaming the build like\n/api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan\nYōkipack detects, which is saved with the function.",
+                "description": "Downloads the newest commit of a GitHub branch, builds it and deploys it, streaming the build like\n/api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan\nYōkipack detects, which is saved with the function.\nA plan in the request replaces the detected one, and env and secrets set the function's variables,\nwhich are kept when the request leaves env out. A null value keeps that variable's saved value.\nThe repository's own Containerfile or Dockerfile wins over a plan.",
                 "tags": [
                     "GitHub"
                 ],
                 "summary": "deploy-repository",
                 "parameters": [
                     {
-                        "description": "repository, branch, function name and port",
+                        "description": "repository, branch, function name, port, and optionally plan, env and secrets",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -274,7 +286,7 @@ const docTemplate = `{
         },
         "/api/functions/{name}/deploy": {
             "post": {
-                "description": "Deploys an image function again with the settings of its last deploy, pulling the image first.\nFolder functions are deployed again by uploading the folder to /api/containers/build.",
+                "description": "Deploys an image function again with the settings of its last deploy, pulling the image first, and a Git\nfunction from its branch's newest commit, streaming the build. Folder functions are deployed again by\nuploading the folder to /api/containers/build.",
                 "tags": [
                     "Server"
                 ],
@@ -286,6 +298,88 @@ const docTemplate = `{
                         "name": "name",
                         "in": "path",
                         "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/functions/{name}/env": {
+            "put": {
+                "description": "Replaces the function's environment variables. They apply on its next deploy.",
+                "tags": [
+                    "Server"
+                ],
+                "summary": "put-variables",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "function name",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "variables; null keeps a saved value",
+                        "name": "variables",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.envUpdate"
+                        }
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/functions/{name}/env/{key}": {
+            "get": {
+                "description": "One environment variable's value, secret or not, as plain text.",
+                "tags": [
+                    "Server"
+                ],
+                "summary": "get-variable",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "function name",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "variable name",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/functions/{name}/plan": {
+            "put": {
+                "description": "Replaces the Yōkipack plan a folder or Git function is built with. It applies on its next deploy.",
+                "tags": [
+                    "Server"
+                ],
+                "summary": "put-plan",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "function name",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "the Yōkipack plan",
+                        "name": "plan",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
                     }
                 ],
                 "responses": {}
@@ -341,6 +435,27 @@ const docTemplate = `{
                     "GitHub"
                 ],
                 "summary": "connect-github",
+                "responses": {}
+            }
+        },
+        "/api/github/detect": {
+            "post": {
+                "description": "Downloads the newest commit of a GitHub branch and asks Yōkipack for its build settings, as\n/api/yokipack/detect does for a folder.",
+                "tags": [
+                    "GitHub"
+                ],
+                "summary": "detect-repository",
+                "parameters": [
+                    {
+                        "description": "repo (owner/name) and branch",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
                 "responses": {}
             }
         },
@@ -554,6 +669,7 @@ const docTemplate = `{
             ],
             "properties": {
                 "env": {
+                    "description": "left out, the saved variables are kept; null keeps a saved value",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
@@ -571,8 +687,31 @@ const docTemplate = `{
                         "$ref": "#/definitions/podman.PortMapping"
                     }
                 },
+                "secrets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "start": {
                     "type": "boolean"
+                }
+            }
+        },
+        "server.envUpdate": {
+            "type": "object",
+            "properties": {
+                "env": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "secrets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -582,8 +721,19 @@ const docTemplate = `{
                 "branch": {
                     "type": "string"
                 },
+                "env": {
+                    "description": "left out, the saved variables are kept; null keeps a saved value",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
                 "name": {
                     "type": "string"
+                },
+                "plan": {
+                    "description": "Yōkipack's plan as edited; left out, Yōkipack detects it",
+                    "type": "object"
                 },
                 "port": {
                     "description": "the port the app listens on, 0 for none",
@@ -592,6 +742,13 @@ const docTemplate = `{
                 "repo": {
                     "description": "owner/name",
                     "type": "string"
+                },
+                "secrets": {
+                    "description": "the names in env whose values the API hides",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },

@@ -2,6 +2,7 @@ package server
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -159,6 +160,10 @@ type gitDeployRequest struct {
 	Branch string `json:"branch"`
 	Name   string `json:"name"`
 	Port   int    `json:"port"` // the port the app listens on, 0 for none
+
+	Plan    json.RawMessage    `json:"plan,omitempty" swaggertype:"object"` // Yōkipack's plan as edited; left out, Yōkipack detects it
+	Env     map[string]*string `json:"env,omitempty"`                       // left out, the saved variables are kept; null keeps a saved value
+	Secrets []string           `json:"secrets,omitempty"`                   // the names in env whose values the API hides
 }
 
 // GetRepositories get-repositories
@@ -185,7 +190,10 @@ func (s *Server) GetRepositories(w http.ResponseWriter, r *http.Request) {
 // @Description /api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan
 // @Description Yōkipack detects, which is saved with the function.
 // @Tags GitHub
-// @Param request body gitDeployRequest true "repository, branch, function name and port"
+// @Description A plan in the request replaces the detected one, and env and secrets set the function's variables,
+// @Description which are kept when the request leaves env out. A null value keeps that variable's saved value.
+// @Description The repository's own Containerfile or Dockerfile wins over a plan.
+// @Param request body gitDeployRequest true "repository, branch, function name, port, and optionally plan, env and secrets"
 // @Router /api/functions/git [POST]
 func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 	req, err := readJSON[gitDeployRequest](w, r)
@@ -202,6 +210,28 @@ func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("invalid port: %d", req.Port), http.StatusBadRequest)
 		return
 	}
+	env, secrets, err := s.deployEnv(r.Context(), req.Name, req.Env, req.Secrets)
+	if err == nil {
+		err = validEnv(env)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if len(bytes.TrimSpace(req.Plan)) == 0 || string(bytes.TrimSpace(req.Plan)) == "null" {
+		req.Plan = nil // absent: Yōkipack detects it
+	}
+	if req.Plan != nil {
+		var plan yokipack.Plan
+		if err := json.Unmarshal(req.Plan, &plan); err != nil {
+			http.Error(w, "plan: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if _, err := yokipack.Render(plan, yokipack.RenderOptions{Port: req.Port, BuildEnv: len(env) > 0}); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	g, ok := s.installedGitHub(w, r)
 	if !ok {
 		return
@@ -216,11 +246,13 @@ func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 
 	ports := portMappings(req.Port)
 	follow := true // the switch comes with polling
-	settings := functionSettings{Repo: req.Repo, Branch: req.Branch, Port: req.Port, RedeployOnPush: &follow}
+	settings := functionSettings{Repo: req.Repo, Branch: req.Branch, Port: req.Port, RedeployOnPush: &follow,
+		Plan: req.Plan, Env: env, Secrets: secrets}
 	if settings.Address, err = s.functionAddress(r.Context(), req.Name, ports); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// deployCommit records the settings hash once the plan is settled.
 	deployment, err := s.startDeployment(r.Context(), req.Name, "git", "", settings,
 		store.Origin{Trigger: store.TriggerManual, Commit: head.SHA, CommitMessage: head.Message, Repo: req.Repo})
 	if err != nil {
@@ -232,7 +264,7 @@ func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 	// is kept with the deployment.
 	stream := newBuildStream(w)
 	ctx := s.follow(r.Context(), deployment, stream)
-	response, err := s.deployCommit(ctx, stream, app, g.InstallationID, req.Name, head, settings, ports)
+	response, err := s.deployCommit(ctx, stream, app, g.InstallationID, deployment, req.Name, head, settings, ports)
 	if err = deployError(ctx, err); err == nil {
 		stream.Log("Started " + req.Name)
 	}
@@ -242,51 +274,131 @@ func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 
 // deployCommit downloads the commit, builds it and swaps it in. When
 // Yōkipack's plan builds it, the plan is saved with the function's settings.
+// Once the plan is settled, the deployment records the hash of the settings
+// it builds with.
 func (s *Server) deployCommit(ctx context.Context, stream *buildStream, app github.App, installation int64,
-	name string, head github.Commit, settings functionSettings, ports []podman.PortMapping,
+	deployment int64, name string, head github.Commit, settings functionSettings, ports []podman.PortMapping,
 ) (types.ContainerCreateResponse, error) {
 	var none types.ContainerCreateResponse
 	stream.Log(fmt.Sprintf("Downloading %s at %s: %s", settings.Repo, shortSHA(head.SHA), head.Message))
-	dir, err := os.MkdirTemp("", "yokify-git-")
-	if err != nil {
-		return none, err
+	dir, err := s.fetchCommit(ctx, app, installation, settings.Repo, head.SHA)
+	if dir != "" {
+		defer func() { _ = os.RemoveAll(dir) }()
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	body, err := s.gh.Tarball(ctx, app, installation, settings.Repo, head.SHA)
-	if err != nil {
-		return none, err
-	}
-	// The download is capped as well as the files it unpacks to.
-	err = unpackTarball(io.LimitReader(body, maxUpload), dir, maxUpload)
-	_ = body.Close()
 	if err != nil {
 		return none, err
 	}
 
 	file, ok := yokipack.FindContainerFile(os.DirFS(dir))
-	if !ok {
-		plan, detected := yokipack.Detect(os.DirFS(dir))
-		if !detected {
-			return none, errors.New("the repository has no Containerfile or Dockerfile, and Yōkipack doesn't know this kind of project: add one to the repository")
-		}
-		planJSON, err := json.Marshal(plan)
-		if err != nil {
+	switch {
+	case ok && settings.Plan != nil:
+		// The repository's own file wins, so an edited plan isn't kept.
+		settings.Plan = nil
+		if err := s.saveFunctionSettings(ctx, name, settings); err != nil {
 			return none, err
 		}
-		if file, err = writeDockerfile(dir, string(planJSON), settings.Port); err != nil {
+	case !ok:
+		if settings.Plan == nil {
+			plan, detected := yokipack.Detect(os.DirFS(dir))
+			if !detected {
+				return none, errors.New("Yōkipack doesn't know this kind of project: enter its build settings, or add a Containerfile or Dockerfile to the repository")
+			}
+			if settings.Plan, err = json.Marshal(plan); err != nil {
+				return none, err
+			}
+		}
+		if file, err = writeDockerfile(dir, string(settings.Plan), settings.Port, len(settings.Env) > 0); err != nil {
 			return none, err
 		}
-		settings.Plan = planJSON
-		saved, err := json.Marshal(settings)
-		if err != nil {
-			return none, err
-		}
-		if _, err := s.db.SaveFunction(ctx, name, "git", string(saved)); err != nil {
+		if err := s.saveFunctionSettings(ctx, name, settings); err != nil {
 			return none, err
 		}
 		stream.Log("No Containerfile or Dockerfile, so Yōkipack's plan builds it")
 	}
-	return s.buildAndDeploy(ctx, stream, dir, name, file, ports, settings.Address)
+	if err := s.db.SetSettingsHash(ctx, deployment, settingsHash(settings)); err != nil {
+		return none, err
+	}
+	return s.buildAndDeploy(ctx, stream, dir, name, file, ports, settings.Address, settings.Env)
+}
+
+// saveFunctionSettings saves the settings of a Git function.
+func (s *Server) saveFunctionSettings(ctx context.Context, name string, settings functionSettings) error {
+	saved, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.SaveFunction(ctx, name, "git", string(saved))
+	return err
+}
+
+// fetchCommit downloads the commit and unpacks it into a new temporary
+// folder. The caller removes the folder, also when an error comes with it.
+func (s *Server) fetchCommit(ctx context.Context, app github.App, installation int64, repo, sha string) (string, error) {
+	dir, err := os.MkdirTemp("", "yokify-git-")
+	if err != nil {
+		return "", err
+	}
+	body, err := s.gh.Tarball(ctx, app, installation, repo, sha)
+	if err != nil {
+		return dir, err
+	}
+	defer func() { _ = body.Close() }()
+	// The download is capped as well as the files it unpacks to.
+	return dir, unpackTarball(io.LimitReader(body, maxUpload), dir, maxUpload)
+}
+
+// gitDetectResponse is detectResponse for the newest commit of a branch.
+type gitDetectResponse struct {
+	detectResponse
+	Commit        string `json:"commit"`
+	CommitMessage string `json:"commitMessage"`
+}
+
+// DetectRepository detect-repository
+// @Summary detect-repository
+// @Description Downloads the newest commit of a GitHub branch and asks Yōkipack for its build settings, as
+// @Description /api/yokipack/detect does for a folder.
+// @Tags GitHub
+// @Param request body object true "repo (owner/name) and branch"
+// @Router /api/github/detect [POST]
+func (s *Server) DetectRepository(w http.ResponseWriter, r *http.Request) {
+	req, err := readJSON[struct {
+		Repo   string `json:"repo"`
+		Branch string `json:"branch"`
+	}](w, r)
+	if err != nil {
+		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	req.Repo, req.Branch = strings.TrimSpace(req.Repo), strings.TrimSpace(req.Branch)
+	if req.Repo == "" || req.Branch == "" {
+		http.Error(w, "repo and branch are required", http.StatusBadRequest)
+		return
+	}
+	g, ok := s.installedGitHub(w, r)
+	if !ok {
+		return
+	}
+	app := appOf(g)
+	head, err := s.gh.BranchHead(r.Context(), app, g.InstallationID, req.Repo, req.Branch)
+	if err != nil {
+		status, message := repoError(req.Repo, req.Branch, err)
+		http.Error(w, message, status)
+		return
+	}
+	dir, err := s.fetchCommit(r.Context(), app, g.InstallationID, req.Repo, head.SHA)
+	if dir != "" {
+		defer func() { _ = os.RemoveAll(dir) }()
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	fsys := os.DirFS(dir)
+	res := gitDetectResponse{Commit: head.SHA, CommitMessage: head.Message}
+	res.Containerfile, _ = yokipack.FindContainerFile(fsys)
+	res.Plan, res.Detected = yokipack.Detect(fsys)
+	writeJSON(w, res, nil)
 }
 
 // installedGitHub is the connected app. Without one it answers 409 and
@@ -324,4 +436,56 @@ func repoError(repo, branch string, err error) (int, string) {
 // shortSHA is the start of a commit SHA, the way GitHub shows it.
 func shortSHA(sha string) string {
 	return sha[:min(7, len(sha))]
+}
+
+// redeployGit deploys the newest commit of a Git function's branch with its
+// saved settings, unless that commit already runs with them.
+func (s *Server) redeployGit(w http.ResponseWriter, r *http.Request, fn store.Function) {
+	var settings functionSettings
+	if err := json.Unmarshal([]byte(fn.Settings), &settings); err != nil || settings.Repo == "" || settings.Branch == "" {
+		http.Error(w, "the last deploy's settings weren't saved, so deploy it again from New function", http.StatusConflict)
+		return
+	}
+	g, ok := s.installedGitHub(w, r)
+	if !ok {
+		return
+	}
+	app := appOf(g)
+	head, err := s.gh.BranchHead(r.Context(), app, g.InstallationID, settings.Repo, settings.Branch)
+	if err != nil {
+		status, message := repoError(settings.Repo, settings.Branch, err)
+		http.Error(w, message, status)
+		return
+	}
+	hash := settingsHash(settings)
+	if choice, err := s.rollbackChoice(r.Context(), fn.Name); err == nil && choice.live != 0 {
+		if live, err := s.db.GetDeployment(r.Context(), choice.live); err == nil &&
+			live.Repo == settings.Repo && live.Commit == head.SHA && live.SettingsHash == hash {
+			http.Error(w, "Already on "+shortSHA(head.SHA), http.StatusConflict)
+			return
+		}
+	}
+	ports := portMappings(settings.Port)
+	if settings.Address == "" {
+		if settings.Address, err = s.functionAddress(r.Context(), fn.Name, ports); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	deployment, err := s.startDeployment(r.Context(), fn.Name, "git", "", settings, store.Origin{
+		Trigger: store.TriggerManual, Commit: head.SHA, CommitMessage: head.Message, Repo: settings.Repo,
+		SettingsHash: hash,
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	stream := newBuildStream(w)
+	ctx := s.follow(r.Context(), deployment, stream)
+	response, err := s.deployCommit(ctx, stream, app, g.InstallationID, deployment, fn.Name, head, settings, ports)
+	if err = deployError(ctx, err); err == nil {
+		stream.Log("Started " + fn.Name)
+	}
+	stream.Finish(response, err)
+	s.finishDeployment(ctx, deployment, fn.Name, err, stream.Output())
 }

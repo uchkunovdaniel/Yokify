@@ -32,6 +32,8 @@ const maxUpload = 512 << 20 // 512 MiB for one project folder
 // @Param name formData string true "function name, also used for the image"
 // @Param port formData int false "port the app listens on"
 // @Param plan formData string false "Yōkipack plan as JSON, required when the folder has no Containerfile or Dockerfile"
+// @Param env formData string false "environment variables as a JSON object, where null keeps a saved value; left out, the saved ones are kept"
+// @Param secrets formData string false "JSON array of the variable names whose values the API hides"
 // @Router /api/containers/build [POST]
 func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Request) {
 	dir, err := receiveFolder(w, r)
@@ -52,10 +54,23 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	settings := functionSettings{Port: port}
+	sent, secrets, err := formEnv(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	env, secrets, err := s.deployEnv(r.Context(), name, sent, secrets)
+	if err == nil {
+		err = validEnv(env)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	settings := functionSettings{Port: port, Env: env, Secrets: secrets}
 	file, ok := yokipack.FindContainerFile(os.DirFS(dir))
 	if !ok {
-		if file, err = writeDockerfile(dir, r.FormValue("plan"), port); err != nil {
+		if file, err = writeDockerfile(dir, r.FormValue("plan"), port, len(env) > 0); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -78,7 +93,7 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 	// its log is kept with the deployment.
 	stream := newBuildStream(w)
 	ctx := s.follow(r.Context(), deployment, stream)
-	response, err := s.buildAndDeploy(ctx, stream, dir, name, file, ports, settings.Address)
+	response, err := s.buildAndDeploy(ctx, stream, dir, name, file, ports, settings.Address, env)
 	if err = deployError(ctx, err); err == nil {
 		stream.Log("Started " + name)
 	}
@@ -87,18 +102,31 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 }
 
 // buildAndDeploy builds dir with its containerfile into the named function's
-// image and swaps the new version in, sending the output to stream.
+// image and swaps the new version in, sending the output to stream. The
+// variables reach the build as the secret "env" and the container as its
+// environment.
 func (s *Server) buildAndDeploy(ctx context.Context, stream *buildStream, dir, name, containerfile string,
-	ports []podman.PortMapping, address string,
+	ports []podman.PortMapping, address string, env map[string]string,
 ) (types.ContainerCreateResponse, error) {
+	options := podman.CreateImageOptions{Containerfile: containerfile, Out: io.MultiWriter(os.Stdout, stream)}
+	if len(env) > 0 {
+		file, remove, err := writeEnvFile(env)
+		if err != nil {
+			return types.ContainerCreateResponse{}, err
+		}
+		defer remove()
+		options.Secrets = []string{"id=env,src=" + file}
+		// Also for a project's own Dockerfile, where it's unused if not declared.
+		options.BuildArgs = map[string]string{"YOKIFY_ENV": envArg(env)}
+	}
 	stream.Log(fmt.Sprintf("Building %s from %s", name, containerfile))
-	img, err := s.rt.CreateImage(ctx, dir, name,
-		podman.CreateImageOptions{Containerfile: containerfile, Out: io.MultiWriter(os.Stdout, stream)})
+	img, err := s.rt.CreateImage(ctx, dir, name, options)
 	if err != nil {
 		return types.ContainerCreateResponse{}, err
 	}
 	// Only now that the build worked does the old container make way.
-	return s.deployContainer(ctx, img.ID, podman.CreateContainerOptions{Name: name, Ports: ports}, address, stream.Log)
+	return s.deployContainer(ctx, img.ID,
+		podman.CreateContainerOptions{Name: name, Ports: ports, Env: env}, address, stream.Log)
 }
 
 // portMappings publishes the port a built app listens on, on 127.0.0.1 only.
@@ -112,12 +140,12 @@ func portMappings(port int) []podman.PortMapping {
 
 // writeDockerfile renders the Yōkipack plan into dir, along with a
 // .dockerignore when the folder has none.
-func writeDockerfile(dir, planJSON string, port int) (string, error) {
+func writeDockerfile(dir, planJSON string, port int, buildEnv bool) (string, error) {
 	var plan yokipack.Plan
 	if err := json.Unmarshal([]byte(planJSON), &plan); err != nil {
 		return "", fmt.Errorf("the folder has no Containerfile, so a valid plan is required: %w", err)
 	}
-	dockerfile, err := yokipack.Render(plan, yokipack.RenderOptions{Port: port})
+	dockerfile, err := yokipack.Render(plan, yokipack.RenderOptions{Port: port, BuildEnv: buildEnv})
 	if err != nil {
 		return "", err
 	}
