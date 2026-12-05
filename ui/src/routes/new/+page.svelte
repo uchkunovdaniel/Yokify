@@ -19,6 +19,8 @@
 		getBranches,
 		getGitHub,
 		getRepositories,
+		getRepository,
+		repoFromText,
 		type RepoDetection,
 		type Repository
 	} from '#lib/github.js';
@@ -119,14 +121,71 @@
 		void checkRepo();
 	}
 
-	function pickRepo(fullName: string) {
-		const r = repos?.kind === 'ready' ? repos.list.find((x) => x.fullName === fullName) : undefined;
-		if (r) {
-			branch = r.defaultBranch;
-			void loadBranches(r);
+	// Any public repository can be typed in, also without the GitHub App. It's
+	// the last entry of the list, or the only way in when there is no list.
+	const OTHER = 'other:'; // the list entry for a typed repository; no real name has a colon
+	let otherChosen = $state(false);
+	const typingRepo = $derived(
+		otherChosen || repos?.kind === 'unconnected' || repos?.kind === 'failed'
+	);
+	let otherText = $state('');
+	type Lookup =
+		{ kind: 'idle' } | { kind: 'looking'; repo: string } | { kind: 'failed'; message: string };
+	let lookup = $state<Lookup>({ kind: 'idle' });
+	let lookupSeq = 0; // the newest lookup wins
+
+	function useRepo(r: Repository) {
+		repo = r.fullName;
+		branch = r.defaultBranch;
+		void loadBranches(r);
+		if (!name.trim() || name === autoName) name = autoName = slug(r.fullName.split('/')[1] ?? '');
+		void checkRepo(r.fullName);
+	}
+
+	function forgetRepo() {
+		repo = branch = '';
+		branchSeq++;
+		branches = null;
+		void checkRepo('');
+	}
+
+	async function lookUpRepo() {
+		const fullName = repoFromText(otherText);
+		// Enter and then leaving the field both ask; once is enough.
+		if (fullName && fullName.toLowerCase() === repo.toLowerCase() && lookup.kind === 'idle') return;
+		const seq = ++lookupSeq;
+		forgetRepo();
+		if (!otherText.trim()) {
+			lookup = { kind: 'idle' };
+			return;
 		}
-		if (!name.trim() || name === autoName) name = autoName = slug(fullName.split('/')[1] ?? '');
-		void checkRepo(fullName);
+		if (!fullName) {
+			lookup = { kind: 'failed', message: 'Write it as owner/name, or paste its GitHub link.' };
+			return;
+		}
+		lookup = { kind: 'looking', repo: fullName };
+		try {
+			const r = await getRepository(fetch, fullName);
+			if (seq !== lookupSeq) return;
+			lookup = { kind: 'idle' };
+			useRepo(r);
+		} catch (e) {
+			if (seq === lookupSeq) lookup = { kind: 'failed', message: (e as Error).message };
+		}
+	}
+
+	function pickRepo(value: string) {
+		lookupSeq++;
+		lookup = { kind: 'idle' };
+		if (value === OTHER) {
+			otherChosen = true;
+			if (otherText.trim()) void lookUpRepo();
+			else forgetRepo();
+			return;
+		}
+		otherChosen = false;
+		const r = repos?.kind === 'ready' ? repos.list.find((x) => x.fullName === value) : undefined;
+		if (r) useRepo(r);
 	}
 
 	let checkSeq = 0; // a newer check wins over an older one still on its way
@@ -373,38 +432,77 @@
 			</div>
 		{:else if source === 'git'}
 			{#if repos?.kind === 'unconnected'}
-				<p class="rounded-lg border p-4 text-muted-foreground">
-					Connect GitHub in Settings first.
+				<p class="text-muted-foreground">
+					Deploy any public GitHub repository. To deploy your private ones too,
 					<a href="/settings#git" class="text-foreground underline underline-offset-4">
-						Open Settings
-					</a>
+						connect GitHub in Settings
+					</a>.
 				</p>
 			{:else if repos?.kind === 'failed'}
-				<p class="rounded-lg border p-4 text-muted-foreground">
-					Can't list the repositories: {repos.message}
+				<p class="text-muted-foreground">
+					Can't list your repositories: {repos.message} You can still deploy a public one.
 				</p>
-			{:else}
+			{/if}
+			{#if repos}
 				<div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_160px]">
 					<div class="flex flex-col gap-2">
-						<Label for="repo">Repository</Label>
-						<Select.Root type="single" bind:value={repo} onValueChange={pickRepo}>
-							<Select.Trigger id="repo" class="w-full" disabled={repos?.kind !== 'ready'}>
-								{repo ||
-									(repos?.kind !== 'ready'
-										? 'Loading repositories…'
-										: repos.list.length
-											? 'Choose a repository'
-											: 'The GitHub App can read no repositories yet')}
-							</Select.Trigger>
-							<Select.Content>
-								{#if repos?.kind === 'ready'}
-									{#each repos.list as r (r.fullName)}
-										<Select.Item value={r.fullName}>{r.fullName}</Select.Item>
-									{/each}
+						<Label for={typingRepo ? 'other-repo' : 'repo'}>Repository</Label>
+						{#if repos.kind === 'loading' || repos.kind === 'ready'}
+							<Select.Root
+								type="single"
+								value={otherChosen ? OTHER : repo}
+								onValueChange={pickRepo}
+							>
+								<Select.Trigger
+									id="repo"
+									class="w-full"
+									aria-label={typingRepo ? 'Repository list' : undefined}
+									disabled={repos.kind !== 'ready'}
+								>
+									{otherChosen
+										? 'Another public repository'
+										: repo ||
+											(repos.kind !== 'ready' ? 'Loading repositories…' : 'Choose a repository')}
+								</Select.Trigger>
+								<Select.Content>
+									{#if repos.kind === 'ready'}
+										{#each repos.list as r (r.fullName)}
+											<Select.Item value={r.fullName}>{r.fullName}</Select.Item>
+										{/each}
+										{#if repos.list.length}
+											<Select.Separator />
+										{/if}
+										<Select.Item value={OTHER}>Another public repository…</Select.Item>
+									{/if}
+								</Select.Content>
+							</Select.Root>
+						{/if}
+						{#if typingRepo}
+							<Input
+								id="other-repo"
+								class="type-mono"
+								placeholder="owner/name or its GitHub link"
+								aria-invalid={lookup.kind === 'failed' ? 'true' : undefined}
+								aria-describedby="other-repo-note"
+								bind:value={otherText}
+								onchange={lookUpRepo}
+								onkeydown={(e) => {
+									// Enter looks the repository up rather than deploying it.
+									if (e.key !== 'Enter') return;
+									e.preventDefault();
+									void lookUpRepo();
+								}}
+							/>
+							<span id="other-repo-note" class="type-label" role="status">
+								{#if lookup.kind === 'looking'}
+									Looking up {lookup.repo}…
+								{:else if lookup.kind === 'failed'}
+									{lookup.message}
+								{:else}
+									Any public repository on GitHub.
 								{/if}
-							</Select.Content>
-						</Select.Root>
-						{#if repos?.kind === 'ready' && repos.manageUrl}
+							</span>
+						{:else if repos.kind === 'ready' && repos.manageUrl}
 							<span class="type-label">
 								Missing one?
 								<a
