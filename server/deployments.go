@@ -221,8 +221,9 @@ func (s *Server) GetFunction(w http.ResponseWriter, r *http.Request) {
 
 // RedeployFunction redeploy-function
 // @Summary redeploy-function
-// @Description Deploys an image function again with the settings of its last deploy, pulling the image first.
-// @Description Folder functions are deployed again by uploading the folder to /api/containers/build.
+// @Description Deploys an image function again with the settings of its last deploy, pulling the image first, and a Git
+// @Description function from its branch's newest commit, streaming the build. Folder functions are deployed again by
+// @Description uploading the folder to /api/containers/build.
 // @Tags Server
 // @Param name path string true "function name"
 // @Router /api/functions/{name}/deploy [POST]
@@ -236,8 +237,12 @@ func (s *Server) RedeployFunction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if fn.Source == "git" {
+		s.redeployGit(w, r, fn)
+		return
+	}
 	if fn.Source != "image" {
-		http.Error(w, "a "+fn.Source+" function is deployed again by uploading its folder", http.StatusConflict)
+		http.Error(w, "a folder function is deployed again by uploading its folder", http.StatusConflict)
 		return
 	}
 	var settings functionSettings

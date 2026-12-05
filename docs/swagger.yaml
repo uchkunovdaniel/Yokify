@@ -39,6 +39,17 @@ definitions:
     required:
     - image
     type: object
+  server.envUpdate:
+    properties:
+      env:
+        additionalProperties:
+          type: string
+        type: object
+      secrets:
+        items:
+          type: string
+        type: array
+    type: object
   server.gitDeployRequest:
     properties:
       branch:
@@ -262,8 +273,9 @@ paths:
   /api/functions/{name}/deploy:
     post:
       description: |-
-        Deploys an image function again with the settings of its last deploy, pulling the image first.
-        Folder functions are deployed again by uploading the folder to /api/containers/build.
+        Deploys an image function again with the settings of its last deploy, pulling the image first, and a Git
+        function from its branch's newest commit, streaming the build. Folder functions are deployed again by
+        uploading the folder to /api/containers/build.
       parameters:
       - description: function name
         in: path
@@ -272,6 +284,64 @@ paths:
         type: string
       responses: {}
       summary: redeploy-function
+      tags:
+      - Server
+  /api/functions/{name}/env:
+    put:
+      description: Replaces the function's environment variables. They apply on its
+        next deploy.
+      parameters:
+      - description: function name
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: variables; null keeps a saved value
+        in: body
+        name: variables
+        required: true
+        schema:
+          $ref: '#/definitions/server.envUpdate'
+      responses: {}
+      summary: put-variables
+      tags:
+      - Server
+  /api/functions/{name}/env/{key}:
+    get:
+      description: One environment variable's value, secret or not, as plain text.
+      parameters:
+      - description: function name
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: variable name
+        in: path
+        name: key
+        required: true
+        type: string
+      responses: {}
+      summary: get-variable
+      tags:
+      - Server
+  /api/functions/{name}/plan:
+    put:
+      description: Replaces the Yōkipack plan a folder or Git function is built with.
+        It applies on its next deploy.
+      parameters:
+      - description: function name
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: the Yōkipack plan
+        in: body
+        name: plan
+        required: true
+        schema:
+          type: object
+      responses: {}
+      summary: put-plan
       tags:
       - Server
   /api/functions/{name}/rollback:

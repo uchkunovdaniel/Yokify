@@ -251,7 +251,8 @@ func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deployment, err := s.startDeployment(r.Context(), req.Name, "git", "", settings,
-		store.Origin{Trigger: store.TriggerManual, Commit: head.SHA, CommitMessage: head.Message, Repo: req.Repo})
+		store.Origin{Trigger: store.TriggerManual, Commit: head.SHA, CommitMessage: head.Message, Repo: req.Repo,
+			SettingsHash: settingsHash(settings)})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -428,4 +429,56 @@ func repoError(repo, branch string, err error) (int, string) {
 // shortSHA is the start of a commit SHA, the way GitHub shows it.
 func shortSHA(sha string) string {
 	return sha[:min(7, len(sha))]
+}
+
+// redeployGit deploys the newest commit of a Git function's branch with its
+// saved settings, unless that commit already runs with them.
+func (s *Server) redeployGit(w http.ResponseWriter, r *http.Request, fn store.Function) {
+	var settings functionSettings
+	if err := json.Unmarshal([]byte(fn.Settings), &settings); err != nil || settings.Repo == "" || settings.Branch == "" {
+		http.Error(w, "the last deploy's settings weren't saved, so deploy it again from New function", http.StatusConflict)
+		return
+	}
+	g, ok := s.installedGitHub(w, r)
+	if !ok {
+		return
+	}
+	app := appOf(g)
+	head, err := s.gh.BranchHead(r.Context(), app, g.InstallationID, settings.Repo, settings.Branch)
+	if err != nil {
+		status, message := repoError(settings.Repo, settings.Branch, err)
+		http.Error(w, message, status)
+		return
+	}
+	hash := settingsHash(settings)
+	if choice, err := s.rollbackChoice(r.Context(), fn.Name); err == nil && choice.live != 0 {
+		if live, err := s.db.GetDeployment(r.Context(), choice.live); err == nil &&
+			live.Commit == head.SHA && live.SettingsHash == hash {
+			http.Error(w, "Already on "+shortSHA(head.SHA), http.StatusConflict)
+			return
+		}
+	}
+	ports := portMappings(settings.Port)
+	if settings.Address == "" {
+		if settings.Address, err = s.functionAddress(r.Context(), fn.Name, ports); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	deployment, err := s.startDeployment(r.Context(), fn.Name, "git", "", settings, store.Origin{
+		Trigger: store.TriggerManual, Commit: head.SHA, CommitMessage: head.Message, Repo: settings.Repo,
+		SettingsHash: hash,
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	stream := newBuildStream(w)
+	ctx := s.follow(r.Context(), deployment, stream)
+	response, err := s.deployCommit(ctx, stream, app, g.InstallationID, fn.Name, head, settings, ports)
+	if err = deployError(ctx, err); err == nil {
+		stream.Log("Started " + fn.Name)
+	}
+	stream.Finish(response, err)
+	s.finishDeployment(ctx, deployment, fn.Name, err, stream.Output())
 }

@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -147,4 +149,16 @@ func formEnv(r *http.Request) (map[string]string, []string, error) {
 		}
 	}
 	return env, secrets, validEnv(env)
+}
+
+// settingsHash identifies what a build used, so a redeploy can tell whether
+// it would change anything.
+func settingsHash(s functionSettings) string {
+	b, _ := json.Marshal(struct {
+		Plan json.RawMessage
+		Port int
+		Env  map[string]string
+	}{s.Plan, s.Port, s.Env})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }

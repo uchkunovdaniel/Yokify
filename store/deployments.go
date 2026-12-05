@@ -28,6 +28,7 @@ type Origin struct {
 	Commit        string // the full SHA, for Git deploys
 	CommitMessage string // the commit's first line
 	Repo          string // the repository it came from, owner/name
+	SettingsHash  string // what settingsHash gave for the deploy, if anything
 }
 
 // StartDeployment records a deploy of a function that has just begun and
@@ -37,9 +38,9 @@ func (s *Store) StartDeployment(ctx context.Context, functionID int64, image str
 		origin.Trigger = TriggerManual
 	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO deployments (function_id, image, started_at, commit_sha, commit_message, commit_repo, triggered_by)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		functionID, image, now(), origin.Commit, origin.CommitMessage, origin.Repo, origin.Trigger)
+		`INSERT INTO deployments (function_id, image, started_at, commit_sha, commit_message, commit_repo, triggered_by, settings_hash)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		functionID, image, now(), origin.Commit, origin.CommitMessage, origin.Repo, origin.Trigger, origin.SettingsHash)
 	if err != nil {
 		return 0, fmt.Errorf("start deployment of function %d: %w", functionID, err)
 	}
@@ -94,6 +95,7 @@ type Deployment struct {
 	CommitMessage string  `json:"commitMessage,omitempty"` // its first line
 	Repo          string  `json:"repo,omitempty"`          // owner/name, for Git functions
 	Log           string  `json:"log,omitempty"`           // only when one deployment is read
+	SettingsHash  string  `json:"-"`                       // what settingsHash gave for the deploy; only when one deployment is read
 }
 
 // ListDeployments returns the newest deployments first, without their logs:
@@ -130,10 +132,10 @@ func (s *Store) GetDeployment(ctx context.Context, id int64) (Deployment, error)
 	var d Deployment
 	err := s.db.QueryRowContext(ctx,
 		`SELECT d.id, f.name, f.source, d.image, d.image_id, d.started_at, d.finished_at, d.result,
-		       d.triggered_by, d.commit_sha, d.commit_message, d.commit_repo, d.log
+		       d.triggered_by, d.commit_sha, d.commit_message, d.commit_repo, d.log, d.settings_hash
 		 FROM deployments d JOIN functions f ON f.id = d.function_id
 		 WHERE d.id = ?`, id).
-		Scan(&d.ID, &d.Function, &d.Source, &d.Image, &d.ImageID, &d.StartedAt, &d.FinishedAt, &d.Result, &d.Trigger, &d.Commit, &d.CommitMessage, &d.Repo, &d.Log)
+		Scan(&d.ID, &d.Function, &d.Source, &d.Image, &d.ImageID, &d.StartedAt, &d.FinishedAt, &d.Result, &d.Trigger, &d.Commit, &d.CommitMessage, &d.Repo, &d.Log, &d.SettingsHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, ErrNotFound
 	}
