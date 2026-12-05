@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	buildahDefine "go.podman.io/buildah/define"
 	"go.podman.io/podman/v6/pkg/bindings/images"
 	"go.podman.io/podman/v6/pkg/domain/entities/types"
 )
@@ -17,6 +18,7 @@ import (
 type CreateImageOptions struct {
 	Containerfile string
 	Out           io.Writer
+	Secrets       []string // build secrets, as podman build --secret takes them: id=env,src=/path
 }
 
 // PullImage pulls an image from a registry
@@ -69,9 +71,12 @@ func (connection *Connection) CreateImage(
 		name = filepath.Base(abs)
 	}
 	containerfile := filepath.Join(projectRoot, file)
-	return images.Build(ctx, []string{containerfile}, types.BuildOptions{
-		ContextDirectory: projectRoot,
-		Output:           strings.ToLower(name),
-		Out:              options.Out,
-	})
+	opts := types.BuildOptions{}
+	opts.ContextDirectory = projectRoot
+	opts.Output = strings.ToLower(name)
+	opts.Out = options.Out
+	if len(options.Secrets) > 0 {
+		opts.CommonBuildOpts = &buildahDefine.CommonBuildOptions{Secrets: options.Secrets}
+	}
+	return images.Build(ctx, []string{containerfile}, opts)
 }

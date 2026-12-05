@@ -39,11 +39,12 @@ type runtime interface {
 }
 
 type createContainerRequest struct {
-	Image string               `json:"image" validate:"required"`
-	Name  string               `json:"name"`
-	Ports []podman.PortMapping `json:"ports"`
-	Env   map[string]string    `json:"env"`
-	Start bool                 `json:"start"`
+	Image   string               `json:"image" validate:"required"`
+	Name    string               `json:"name"`
+	Ports   []podman.PortMapping `json:"ports"`
+	Env     map[string]string    `json:"env"`
+	Secrets []string             `json:"secrets"`
+	Start   bool                 `json:"start"`
 }
 
 // Server is a REST API server for managing containers and images.
@@ -135,13 +136,20 @@ func (s *Server) CreateContainerFromImage(w http.ResponseWriter, r *http.Request
 // container, and records the deployment. With pull, it first fetches the
 // newest copy of the image, and a failed pull leaves the old container alone.
 func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, req createContainerRequest, pull bool) {
+	if err := validEnv(req.Env); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.Env == nil {
+		req.Env, req.Secrets = s.savedEnv(r.Context(), req.Name)
+	}
 	address, err := s.functionAddress(r.Context(), req.Name, req.Ports)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	deployment, err := s.startDeployment(r.Context(), req.Name, "image", req.Image,
-		functionSettings{Image: req.Image, Ports: req.Ports, Env: req.Env, Address: address},
+		functionSettings{Image: req.Image, Ports: req.Ports, Env: req.Env, Secrets: req.Secrets, Address: address},
 		store.Origin{Trigger: store.TriggerManual})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

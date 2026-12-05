@@ -18,8 +18,9 @@ type renderResponse struct {
 }
 
 type renderRequest struct {
-	Plan yokipack.Plan `json:"plan"`
-	Port int           `json:"port"`
+	Plan     yokipack.Plan `json:"plan"`
+	Port     int           `json:"port"`
+	BuildEnv bool          `json:"buildEnv"`
 }
 
 // DetectPlan detect-plan
@@ -57,7 +58,7 @@ func (s *Server) RenderDockerfile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	dockerfile, err := yokipack.Render(req.Plan, yokipack.RenderOptions{Port: req.Port})
+	dockerfile, err := yokipack.Render(req.Plan, yokipack.RenderOptions{Port: req.Port, BuildEnv: req.BuildEnv})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

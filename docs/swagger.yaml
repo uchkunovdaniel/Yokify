@@ -30,6 +30,10 @@ definitions:
         items:
           $ref: '#/definitions/podman.PortMapping'
         type: array
+      secrets:
+        items:
+          type: string
+        type: array
       start:
         type: boolean
     required:
@@ -149,6 +153,15 @@ paths:
           or Dockerfile
         in: formData
         name: plan
+        type: string
+      - description: environment variables as a JSON object; left out, the saved ones
+          are kept
+        in: formData
+        name: env
+        type: string
+      - description: JSON array of the variable names whose values the API hides
+        in: formData
+        name: secrets
         type: string
       responses: {}
       summary: create-container-from-folder

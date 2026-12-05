@@ -5,7 +5,8 @@ go 1.27.0
 require (
 	github.com/swaggo/http-swagger v1.3.4
 	github.com/swaggo/swag v1.16.6
-	github.com/uchkunovdaniel/yokipack v1.0.2
+	github.com/uchkunovdaniel/yokipack v1.0.3
+	go.podman.io/buildah v1.46.0
 	go.podman.io/common v0.70.0
 	go.podman.io/podman/v6 v6.2.0
 	modernc.org/sqlite v1.64.0
@@ -139,7 +140,6 @@ require (
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
-	go.podman.io/buildah v1.46.0 // indirect
 	go.podman.io/image/v5 v5.42.1 // indirect
 	go.podman.io/storage v1.65.1 // indirect
 	go.yaml.in/yaml/v2 v2.4.4 // indirect

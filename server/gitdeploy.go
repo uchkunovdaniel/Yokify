@@ -273,7 +273,7 @@ func (s *Server) deployCommit(ctx context.Context, stream *buildStream, app gith
 		if err != nil {
 			return none, err
 		}
-		if file, err = writeDockerfile(dir, string(planJSON), settings.Port); err != nil {
+		if file, err = writeDockerfile(dir, string(planJSON), settings.Port, len(settings.Env) > 0); err != nil {
 			return none, err
 		}
 		settings.Plan = planJSON
@@ -286,7 +286,7 @@ func (s *Server) deployCommit(ctx context.Context, stream *buildStream, app gith
 		}
 		stream.Log("No Containerfile or Dockerfile, so Yōkipack's plan builds it")
 	}
-	return s.buildAndDeploy(ctx, stream, dir, name, file, ports, settings.Address)
+	return s.buildAndDeploy(ctx, stream, dir, name, file, ports, settings.Address, settings.Env)
 }
 
 // installedGitHub is the connected app. Without one it answers 409 and

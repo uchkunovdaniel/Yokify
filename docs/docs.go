@@ -87,6 +87,18 @@ const docTemplate = `{
                         "description": "Yōkipack plan as JSON, required when the folder has no Containerfile or Dockerfile",
                         "name": "plan",
                         "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "environment variables as a JSON object; left out, the saved ones are kept",
+                        "name": "env",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "JSON array of the variable names whose values the API hides",
+                        "name": "secrets",
+                        "in": "formData"
                     }
                 ],
                 "responses": {}
@@ -569,6 +581,12 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/podman.PortMapping"
+                    }
+                },
+                "secrets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
                     }
                 },
                 "start": {

@@ -17,11 +17,12 @@ import (
 // functionSettings is what a function was last deployed with, kept so the
 // next deploy can reuse it.
 type functionSettings struct {
-	Image string               `json:"image,omitempty"` // image functions
-	Ports []podman.PortMapping `json:"ports,omitempty"` // image functions
-	Env   map[string]string    `json:"env,omitempty"`   // image functions
-	Port  int                  `json:"port,omitempty"`  // folder and git functions: the port the app listens on
-	Plan  json.RawMessage      `json:"plan,omitempty"`  // folder and git functions without their own Containerfile
+	Image   string               `json:"image,omitempty"`   // image functions
+	Ports   []podman.PortMapping `json:"ports,omitempty"`   // image functions
+	Env     map[string]string    `json:"env,omitempty"`     // the variables every container and build gets
+	Secrets []string             `json:"secrets,omitempty"` // the names in Env whose values the API hides
+	Port    int                  `json:"port,omitempty"`    // folder and git functions: the port the app listens on
+	Plan    json.RawMessage      `json:"plan,omitempty"`    // folder and git functions without their own Containerfile
 
 	Repo           string `json:"repo,omitempty"`           // git functions: owner/name on GitHub
 	Branch         string `json:"branch,omitempty"`         // git functions
@@ -183,7 +184,7 @@ func (s *Server) GetFunctions(w http.ResponseWriter, r *http.Request) {
 	functions := make([]functionResponse, 0, len(list))
 	for _, fn := range list {
 		functions = append(functions, functionResponse{Name: fn.Name, Source: fn.Source,
-			Settings: json.RawMessage(fn.Settings), Requests24h: requestsOf(requests, fn.Name)})
+			Settings: redactJSON(fn.Settings), Requests24h: requestsOf(requests, fn.Name)})
 	}
 	writeJSON(w, functions, err)
 }
@@ -205,7 +206,7 @@ func (s *Server) GetFunction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	response := functionResponse{Name: fn.Name, Source: fn.Source, Settings: json.RawMessage(fn.Settings),
+	response := functionResponse{Name: fn.Name, Source: fn.Source, Settings: redactJSON(fn.Settings),
 		Requests24h: requestsOf(s.requests24h(r.Context()), fn.Name)}
 	if choice, err := s.rollbackChoice(r.Context(), fn.Name); err != nil {
 		log.Printf("rollback choice of %s: %v", fn.Name, err)
@@ -245,10 +246,11 @@ func (s *Server) RedeployFunction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.deployImage(w, r, createContainerRequest{
-		Image: settings.Image,
-		Name:  fn.Name,
-		Ports: settings.Ports,
-		Env:   settings.Env,
-		Start: true,
+		Image:   settings.Image,
+		Name:    fn.Name,
+		Ports:   settings.Ports,
+		Env:     settings.Env,
+		Secrets: settings.Secrets,
+		Start:   true,
 	}, true)
 }
