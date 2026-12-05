@@ -9,6 +9,7 @@ require (
 	go.podman.io/buildah v1.46.0
 	go.podman.io/common v0.70.0
 	go.podman.io/podman/v6 v6.2.0
+	golang.org/x/crypto v0.59.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -144,7 +145,6 @@ require (
 	go.podman.io/storage v1.65.1 // indirect
 	go.yaml.in/yaml/v2 v2.4.4 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect

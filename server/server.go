@@ -57,6 +57,7 @@ type Server struct {
 
 	readyTimeout time.Duration // how long a new version has to answer before a deploy fails
 	running      sync.Map      // deployment ID → runningDeploy, for the deploys still running
+	logins       loginGuard    // wrong passwords by address
 }
 
 // New creates a new server instance with the given runtime, database and router.
@@ -219,6 +220,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/", spa(ui.FS()))
 	mux.HandleFunc("/api/", http.NotFound)
 	mux.HandleFunc("/docs/", httpSwagger.WrapHandler)
+	mux.HandleFunc("GET /api/auth", s.GetAuth)
+	mux.HandleFunc("POST /api/auth/register", s.Register)
+	mux.HandleFunc("POST /api/auth/login", s.Login)
+	mux.HandleFunc("POST /api/auth/logout", s.Logout)
 	mux.HandleFunc("GET /api/containers", s.GetContainers)
 	mux.HandleFunc("POST /api/containers/{id}/start", s.StartContainer)
 	mux.HandleFunc("POST /api/containers/{id}/stop", s.StopContainer)
@@ -252,7 +257,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/github/branches", s.GetBranches)
 	mux.HandleFunc("POST /api/github/detect", s.DetectRepository)
 	mux.HandleFunc("POST /api/functions/git", s.DeployRepository)
-	return http.NewCrossOriginProtection().Handler(mux)
+	return http.NewCrossOriginProtection().Handler(s.requireLogin(mux))
 }
 
 func writeJSON(w http.ResponseWriter, v any, err error) {
