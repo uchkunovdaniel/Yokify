@@ -42,7 +42,7 @@ type createContainerRequest struct {
 	Image   string               `json:"image" validate:"required"`
 	Name    string               `json:"name"`
 	Ports   []podman.PortMapping `json:"ports"`
-	Env     map[string]string    `json:"env"`
+	Env     map[string]*string   `json:"env"` // left out, the saved variables are kept; null keeps a saved value
 	Secrets []string             `json:"secrets"`
 	Start   bool                 `json:"start"`
 }
@@ -129,27 +129,30 @@ func (s *Server) CreateContainerFromImage(w http.ResponseWriter, r *http.Request
 	if req.Name == "" {
 		req.Name = nameFromImage(req.Image)
 	}
-	s.deployImage(w, r, req, false)
-}
-
-// deployImage runs req.Image as the function req.Name, in place of its old
-// container, and records the deployment. With pull, it first fetches the
-// newest copy of the image, and a failed pull leaves the old container alone.
-func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, req createContainerRequest, pull bool) {
-	if err := validEnv(req.Env); err != nil {
+	env, secrets, err := s.deployEnv(r.Context(), req.Name, req.Env, req.Secrets)
+	if err == nil {
+		// An image deploy writes no .env file, so only the names matter.
+		err = validEnvNames(env)
+	}
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if req.Env == nil {
-		req.Env, req.Secrets = s.savedEnv(r.Context(), req.Name)
-	}
-	address, err := s.functionAddress(r.Context(), req.Name, req.Ports)
+	s.deployImage(w, r, req.Name, functionSettings{Image: req.Image, Ports: req.Ports, Env: env, Secrets: secrets}, false)
+}
+
+// deployImage runs settings.Image as the named function, with the settings'
+// ports and variables, in place of its old container, and records the
+// deployment. With pull, it first fetches the newest copy of the image, and a
+// failed pull leaves the old container alone.
+func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, name string, settings functionSettings, pull bool) {
+	address, err := s.functionAddress(r.Context(), name, settings.Ports)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	deployment, err := s.startDeployment(r.Context(), req.Name, "image", req.Image,
-		functionSettings{Image: req.Image, Ports: req.Ports, Env: req.Env, Secrets: req.Secrets, Address: address},
+	settings.Address = address
+	deployment, err := s.startDeployment(r.Context(), name, "image", settings.Image, settings,
 		store.Origin{Trigger: store.TriggerManual})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -162,26 +165,26 @@ func (s *Server) deployImage(w http.ResponseWriter, r *http.Request, req createC
 	ctx := s.follow(r.Context(), deployment, output)
 	logf := output.Log
 	var response types.ContainerCreateResponse
-	if pull && !strings.HasPrefix(req.Image, "localhost/") {
+	if pull && !strings.HasPrefix(settings.Image, "localhost/") {
 		// Images built on this machine aren't in any registry; they're used as they are.
-		_, err = s.rt.PullImage(ctx, req.Image)
+		_, err = s.rt.PullImage(ctx, settings.Image)
 		if err == nil {
-			logf("Pulled " + req.Image)
+			logf("Pulled " + settings.Image)
 		}
 	}
 	if err == nil {
-		response, err = s.deployContainer(ctx, req.Image, podman.CreateContainerOptions{
-			Name:  req.Name,
-			Ports: req.Ports,
-			Env:   req.Env,
+		response, err = s.deployContainer(ctx, settings.Image, podman.CreateContainerOptions{
+			Name:  name,
+			Ports: settings.Ports,
+			Env:   settings.Env,
 		}, address, logf)
 	}
 	if err = deployError(ctx, err); err != nil {
 		logf(err.Error())
 	} else {
-		logf("Created " + req.Name + " from " + req.Image)
+		logf("Created " + name + " from " + settings.Image)
 	}
-	s.finishDeployment(ctx, deployment, req.Name, err, output.Output())
+	s.finishDeployment(ctx, deployment, name, err, output.Output())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return

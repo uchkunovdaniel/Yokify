@@ -90,7 +90,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "environment variables as a JSON object; left out, the saved ones are kept",
+                        "description": "environment variables as a JSON object, where null keeps a saved value; left out, the saved ones are kept",
                         "name": "env",
                         "in": "formData"
                     },
@@ -229,7 +229,7 @@ const docTemplate = `{
         },
         "/api/functions/git": {
             "post": {
-                "description": "Downloads the newest commit of a GitHub branch, builds it and deploys it, streaming the build like\n/api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan\nYōkipack detects, which is saved with the function.\nA plan in the request replaces the detected one, and env and secrets set the function's variables,\nwhich are kept when the request leaves env out. The repository's own Containerfile or Dockerfile wins over a plan.",
+                "description": "Downloads the newest commit of a GitHub branch, builds it and deploys it, streaming the build like\n/api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan\nYōkipack detects, which is saved with the function.\nA plan in the request replaces the detected one, and env and secrets set the function's variables,\nwhich are kept when the request leaves env out. A null value keeps that variable's saved value.\nThe repository's own Containerfile or Dockerfile wins over a plan.",
                 "tags": [
                     "GitHub"
                 ],
@@ -669,6 +669,7 @@ const docTemplate = `{
             ],
             "properties": {
                 "env": {
+                    "description": "left out, the saved variables are kept; null keeps a saved value",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
@@ -721,7 +722,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "env": {
-                    "description": "left out, the saved variables are kept",
+                    "description": "left out, the saved variables are kept; null keeps a saved value",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"

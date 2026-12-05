@@ -189,18 +189,19 @@
 
 	function fromImage() {
 		const containerPort = Number(port);
-		const { env, secrets } = toApiEnv(envRows);
+		const req = {
+			image: image.trim(),
+			name: name.trim(),
+			ports: containerPort ? [{ HostIP: '127.0.0.1', ContainerPort: containerPort }] : [],
+			start: true
+		};
+		// Without variables, env is left out so the saved ones are kept, as in the other deploys.
 		return api<{ Id: string }>(fetch, '/containers', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				image: image.trim(),
-				name: name.trim(),
-				ports: containerPort ? [{ HostIP: '127.0.0.1', ContainerPort: containerPort }] : [],
-				env: Object.fromEntries(Object.entries(env).filter(([, v]) => v !== null)),
-				secrets,
-				start: true
-			})
+			body: JSON.stringify(
+				envRows.some((r) => r.name.trim()) ? { ...req, ...toApiEnv(envRows) } : req
+			)
 		});
 	}
 

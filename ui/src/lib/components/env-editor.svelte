@@ -26,7 +26,7 @@
 		const row = rows[i];
 		if (row.saved && reveal) {
 			try {
-				row.value = await reveal(row.name.trim());
+				row.value = await reveal(row.savedAs ?? row.name.trim());
 				row.saved = false;
 			} catch {
 				return;
@@ -80,6 +80,10 @@
 									type={row.secret && !shown[i] ? 'password' : 'text'}
 									placeholder={row.saved ? 'Saved' : ''}
 									bind:value={row.value}
+									oninput={() => {
+										// What is typed replaces the saved value.
+										row.saved = false;
+									}}
 								/>
 								{#if row.saved && reveal}
 									<Button type="button" variant="ghost" size="sm" onclick={() => show(i)}>

@@ -161,9 +161,9 @@ type gitDeployRequest struct {
 	Name   string `json:"name"`
 	Port   int    `json:"port"` // the port the app listens on, 0 for none
 
-	Plan    json.RawMessage   `json:"plan,omitempty" swaggertype:"object"` // Yōkipack's plan as edited; left out, Yōkipack detects it
-	Env     map[string]string `json:"env,omitempty"`                       // left out, the saved variables are kept
-	Secrets []string          `json:"secrets,omitempty"`                   // the names in env whose values the API hides
+	Plan    json.RawMessage    `json:"plan,omitempty" swaggertype:"object"` // Yōkipack's plan as edited; left out, Yōkipack detects it
+	Env     map[string]*string `json:"env,omitempty"`                       // left out, the saved variables are kept; null keeps a saved value
+	Secrets []string           `json:"secrets,omitempty"`                   // the names in env whose values the API hides
 }
 
 // GetRepositories get-repositories
@@ -191,7 +191,8 @@ func (s *Server) GetRepositories(w http.ResponseWriter, r *http.Request) {
 // @Description Yōkipack detects, which is saved with the function.
 // @Tags GitHub
 // @Description A plan in the request replaces the detected one, and env and secrets set the function's variables,
-// @Description which are kept when the request leaves env out. The repository's own Containerfile or Dockerfile wins over a plan.
+// @Description which are kept when the request leaves env out. A null value keeps that variable's saved value.
+// @Description The repository's own Containerfile or Dockerfile wins over a plan.
 // @Param request body gitDeployRequest true "repository, branch, function name, port, and optionally plan, env and secrets"
 // @Router /api/functions/git [POST]
 func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
@@ -209,15 +210,16 @@ func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("invalid port: %d", req.Port), http.StatusBadRequest)
 		return
 	}
-	if err := validEnv(req.Env); err != nil {
+	env, secrets, err := s.deployEnv(r.Context(), req.Name, req.Env, req.Secrets)
+	if err == nil {
+		err = validEnv(env)
+	}
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if len(bytes.TrimSpace(req.Plan)) == 0 || string(bytes.TrimSpace(req.Plan)) == "null" {
 		req.Plan = nil // absent: Yōkipack detects it
-	}
-	if req.Env == nil {
-		req.Env, req.Secrets = s.savedEnv(r.Context(), req.Name)
 	}
 	if req.Plan != nil {
 		var plan yokipack.Plan
@@ -225,7 +227,7 @@ func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "plan: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		if _, err := yokipack.Render(plan, yokipack.RenderOptions{Port: req.Port, BuildEnv: len(req.Env) > 0}); err != nil {
+		if _, err := yokipack.Render(plan, yokipack.RenderOptions{Port: req.Port, BuildEnv: len(env) > 0}); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -245,14 +247,14 @@ func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 	ports := portMappings(req.Port)
 	follow := true // the switch comes with polling
 	settings := functionSettings{Repo: req.Repo, Branch: req.Branch, Port: req.Port, RedeployOnPush: &follow,
-		Plan: req.Plan, Env: req.Env, Secrets: req.Secrets}
+		Plan: req.Plan, Env: env, Secrets: secrets}
 	if settings.Address, err = s.functionAddress(r.Context(), req.Name, ports); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// deployCommit records the settings hash once the plan is settled.
 	deployment, err := s.startDeployment(r.Context(), req.Name, "git", "", settings,
-		store.Origin{Trigger: store.TriggerManual, Commit: head.SHA, CommitMessage: head.Message, Repo: req.Repo,
-			SettingsHash: settingsHash(settings)})
+		store.Origin{Trigger: store.TriggerManual, Commit: head.SHA, CommitMessage: head.Message, Repo: req.Repo})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -262,7 +264,7 @@ func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 	// is kept with the deployment.
 	stream := newBuildStream(w)
 	ctx := s.follow(r.Context(), deployment, stream)
-	response, err := s.deployCommit(ctx, stream, app, g.InstallationID, req.Name, head, settings, ports)
+	response, err := s.deployCommit(ctx, stream, app, g.InstallationID, deployment, req.Name, head, settings, ports)
 	if err = deployError(ctx, err); err == nil {
 		stream.Log("Started " + req.Name)
 	}
@@ -272,8 +274,10 @@ func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 
 // deployCommit downloads the commit, builds it and swaps it in. When
 // Yōkipack's plan builds it, the plan is saved with the function's settings.
+// Once the plan is settled, the deployment records the hash of the settings
+// it builds with.
 func (s *Server) deployCommit(ctx context.Context, stream *buildStream, app github.App, installation int64,
-	name string, head github.Commit, settings functionSettings, ports []podman.PortMapping,
+	deployment int64, name string, head github.Commit, settings functionSettings, ports []podman.PortMapping,
 ) (types.ContainerCreateResponse, error) {
 	var none types.ContainerCreateResponse
 	stream.Log(fmt.Sprintf("Downloading %s at %s: %s", settings.Repo, shortSHA(head.SHA), head.Message))
@@ -310,6 +314,9 @@ func (s *Server) deployCommit(ctx context.Context, stream *buildStream, app gith
 			return none, err
 		}
 		stream.Log("No Containerfile or Dockerfile, so Yōkipack's plan builds it")
+	}
+	if err := s.db.SetSettingsHash(ctx, deployment, settingsHash(settings)); err != nil {
+		return none, err
 	}
 	return s.buildAndDeploy(ctx, stream, dir, name, file, ports, settings.Address, settings.Env)
 }
@@ -453,7 +460,7 @@ func (s *Server) redeployGit(w http.ResponseWriter, r *http.Request, fn store.Fu
 	hash := settingsHash(settings)
 	if choice, err := s.rollbackChoice(r.Context(), fn.Name); err == nil && choice.live != 0 {
 		if live, err := s.db.GetDeployment(r.Context(), choice.live); err == nil &&
-			live.Commit == head.SHA && live.SettingsHash == hash {
+			live.Repo == settings.Repo && live.Commit == head.SHA && live.SettingsHash == hash {
 			http.Error(w, "Already on "+shortSHA(head.SHA), http.StatusConflict)
 			return
 		}
@@ -475,7 +482,7 @@ func (s *Server) redeployGit(w http.ResponseWriter, r *http.Request, fn store.Fu
 	}
 	stream := newBuildStream(w)
 	ctx := s.follow(r.Context(), deployment, stream)
-	response, err := s.deployCommit(ctx, stream, app, g.InstallationID, fn.Name, head, settings, ports)
+	response, err := s.deployCommit(ctx, stream, app, g.InstallationID, deployment, fn.Name, head, settings, ports)
 	if err = deployError(ctx, err); err == nil {
 		stream.Log("Started " + fn.Name)
 	}

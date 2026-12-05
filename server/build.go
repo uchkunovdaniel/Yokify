@@ -32,7 +32,7 @@ const maxUpload = 512 << 20 // 512 MiB for one project folder
 // @Param name formData string true "function name, also used for the image"
 // @Param port formData int false "port the app listens on"
 // @Param plan formData string false "Yōkipack plan as JSON, required when the folder has no Containerfile or Dockerfile"
-// @Param env formData string false "environment variables as a JSON object; left out, the saved ones are kept"
+// @Param env formData string false "environment variables as a JSON object, where null keeps a saved value; left out, the saved ones are kept"
 // @Param secrets formData string false "JSON array of the variable names whose values the API hides"
 // @Router /api/containers/build [POST]
 func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Request) {
@@ -54,13 +54,18 @@ func (s *Server) CreateContainerFromFolder(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	env, secrets, err := formEnv(r)
+	sent, secrets, err := formEnv(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if env == nil {
-		env, secrets = s.savedEnv(r.Context(), name)
+	env, secrets, err := s.deployEnv(r.Context(), name, sent, secrets)
+	if err == nil {
+		err = validEnv(env)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	settings := functionSettings{Port: port, Env: env, Secrets: secrets}
 	file, ok := yokipack.FindContainerFile(os.DirFS(dir))
@@ -111,6 +116,8 @@ func (s *Server) buildAndDeploy(ctx context.Context, stream *buildStream, dir, n
 		}
 		defer remove()
 		options.Secrets = []string{"id=env,src=" + file}
+		// Also for a project's own Dockerfile, where it's unused if not declared.
+		options.BuildArgs = map[string]string{"YOKIFY_ENV": envArg(env)}
 	}
 	stream.Log(fmt.Sprintf("Building %s from %s", name, containerfile))
 	img, err := s.rt.CreateImage(ctx, dir, name, options)

@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -18,13 +20,24 @@ import (
 // envName is what a variable may be called: what a shell accepts.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// validEnv checks every variable's name, and that its value can be written to
-// a .env file. Every deploy path calls it before anything is saved.
-func validEnv(env map[string]string) error {
-	for name, value := range env {
+// validEnvNames checks every variable's name. Image deploys, which write no
+// .env file, check only this.
+func validEnvNames(env map[string]string) error {
+	for name := range env {
 		if !envName.MatchString(name) {
 			return fmt.Errorf("%s isn't a valid variable name", name)
 		}
+	}
+	return nil
+}
+
+// validEnv checks every variable's name, and that its value can be written to
+// a .env file. The deploys that build call it before anything is saved.
+func validEnv(env map[string]string) error {
+	if err := validEnvNames(env); err != nil {
+		return err
+	}
+	for name, value := range env {
 		if _, ok := dotenvValue(value); !ok {
 			return fmt.Errorf("%s's value can't be written to a .env file: it has ', ` and \" in it", name)
 		}
@@ -86,6 +99,26 @@ func writeEnvFile(env map[string]string) (string, func(), error) {
 	return path, remove, nil
 }
 
+// envKey keys envArg. It is made anew each time Yōkify starts, so a changed
+// key only costs one rebuild.
+var envKey = newEnvKey()
+
+func newEnvKey() []byte {
+	key := make([]byte, 32)
+	_, _ = rand.Read(key) // never fails; it crashes the program instead
+	return key
+}
+
+// envArg is the YOKIFY_ENV build argument for the variables: it changes when
+// the .env file does, so a build doesn't reuse layers built with old values
+// (the layer cache ignores what a secret holds). The argument shows in the
+// image's history, so it is keyed, and can't be checked against guesses.
+func envArg(env map[string]string) string {
+	mac := hmac.New(sha256.New, envKey)
+	mac.Write(dotenv(env))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 // redacted is a copy of the settings with the secret values blanked, for an
 // answer.
 func (s functionSettings) redacted() functionSettings {
@@ -131,14 +164,50 @@ func (s *Server) savedEnv(ctx context.Context, name string) (map[string]string, 
 	return saved.Env, saved.Secrets
 }
 
-// formEnv reads the optional "env" (a JSON object) and "secrets" (a JSON
-// array of names) form values. No "env" gives nil, which keeps the saved ones.
-func formEnv(r *http.Request) (map[string]string, []string, error) {
+// mergeEnv resolves the variables a request sends against the saved ones: a
+// null value keeps the saved value, so secrets don't have to be read to keep
+// them. A null with no saved value is an error. No variables sent gives nil.
+func mergeEnv(saved map[string]string, sent map[string]*string) (map[string]string, error) {
+	if sent == nil {
+		return nil, nil
+	}
+	env := make(map[string]string, len(sent))
+	for name, value := range sent {
+		if value != nil {
+			env[name] = *value
+			continue
+		}
+		v, found := saved[name]
+		if !found {
+			return nil, fmt.Errorf("%s has no saved value", name)
+		}
+		env[name] = v
+	}
+	return env, nil
+}
+
+// deployEnv is the variables and secret names a deploy of the named function
+// uses: the saved ones when the request leaves env out, or else the ones it
+// sends, where null keeps a saved value.
+func (s *Server) deployEnv(ctx context.Context, name string, sent map[string]*string, secrets []string,
+) (map[string]string, []string, error) {
+	saved, savedSecrets := s.savedEnv(ctx, name)
+	if sent == nil {
+		return saved, savedSecrets, nil
+	}
+	env, err := mergeEnv(saved, sent)
+	return env, secrets, err
+}
+
+// formEnv reads the optional "env" (a JSON object, where null keeps a saved
+// value) and "secrets" (a JSON array of names) form values. No "env" gives
+// nil, which keeps the saved ones.
+func formEnv(r *http.Request) (map[string]*string, []string, error) {
 	raw := r.FormValue("env")
 	if raw == "" {
 		return nil, nil, nil
 	}
-	env := map[string]string{}
+	env := map[string]*string{}
 	if err := json.Unmarshal([]byte(raw), &env); err != nil {
 		return nil, nil, fmt.Errorf("env: %w", err)
 	}
@@ -148,7 +217,7 @@ func formEnv(r *http.Request) (map[string]string, []string, error) {
 			return nil, nil, fmt.Errorf("secrets: %w", err)
 		}
 	}
-	return env, secrets, validEnv(env)
+	return env, secrets, nil
 }
 
 // settingsHash identifies what a build used, so a redeploy can tell whether

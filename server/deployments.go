@@ -250,12 +250,10 @@ func (s *Server) RedeployFunction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the last deploy's settings weren't saved, so deploy it again from New function", http.StatusConflict)
 		return
 	}
-	s.deployImage(w, r, createContainerRequest{
+	s.deployImage(w, r, fn.Name, functionSettings{
 		Image:   settings.Image,
-		Name:    fn.Name,
 		Ports:   settings.Ports,
 		Env:     settings.Env,
 		Secrets: settings.Secrets,
-		Start:   true,
 	}, true)
 }

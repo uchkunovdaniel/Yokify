@@ -86,20 +86,11 @@ func (s *Server) PutVariables(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	env := make(map[string]string, len(req.Env))
-	for name, value := range req.Env {
-		if value != nil {
-			env[name] = *value
-			continue
-		}
-		saved, found := settings.Env[name]
-		if !found {
-			http.Error(w, name+" has no saved value", http.StatusBadRequest)
-			return
-		}
-		env[name] = saved
+	env, err := mergeEnv(settings.Env, req.Env)
+	if err == nil {
+		err = validEnv(env)
 	}
-	if err := validEnv(env); err != nil {
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

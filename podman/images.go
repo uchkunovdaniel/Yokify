@@ -18,7 +18,8 @@ import (
 type CreateImageOptions struct {
 	Containerfile string
 	Out           io.Writer
-	Secrets       []string // build secrets, as podman build --secret takes them: id=env,src=/path
+	Secrets       []string          // build secrets, as podman build --secret takes them: id=env,src=/path
+	BuildArgs     map[string]string // build arguments, as podman build --build-arg takes them
 }
 
 // PullImage pulls an image from a registry
@@ -75,6 +76,7 @@ func (connection *Connection) CreateImage(
 	opts.ContextDirectory = projectRoot
 	opts.Output = strings.ToLower(name)
 	opts.Out = options.Out
+	opts.Args = options.BuildArgs
 	if len(options.Secrets) > 0 {
 		opts.CommonBuildOpts = &buildahDefine.CommonBuildOptions{Secrets: options.Secrets}
 	}

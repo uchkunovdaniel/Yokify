@@ -47,6 +47,16 @@ func (s *Store) StartDeployment(ctx context.Context, functionID int64, image str
 	return res.LastInsertId()
 }
 
+// SetSettingsHash records what settingsHash gave for a deploy, once the
+// settings it builds with are settled.
+func (s *Store) SetSettingsHash(ctx context.Context, id int64, hash string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE deployments SET settings_hash = ? WHERE id = ?`, hash, id)
+	if err != nil {
+		return fmt.Errorf("set the settings hash of deployment %d: %w", id, err)
+	}
+	return nil
+}
+
 // FinishDeployment records how a deploy ended, the ID of the image it left
 // running ("" if it failed) and its build output.
 func (s *Store) FinishDeployment(ctx context.Context, id int64, result, imageID, log string) error {

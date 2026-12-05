@@ -21,6 +21,7 @@ definitions:
       env:
         additionalProperties:
           type: string
+        description: left out, the saved variables are kept; null keeps a saved value
         type: object
       image:
         type: string
@@ -57,7 +58,7 @@ definitions:
       env:
         additionalProperties:
           type: string
-        description: left out, the saved variables are kept
+        description: left out, the saved variables are kept; null keeps a saved value
         type: object
       name:
         type: string
@@ -178,8 +179,8 @@ paths:
         in: formData
         name: plan
         type: string
-      - description: environment variables as a JSON object; left out, the saved ones
-          are kept
+      - description: environment variables as a JSON object, where null keeps a saved
+          value; left out, the saved ones are kept
         in: formData
         name: env
         type: string
@@ -371,7 +372,8 @@ paths:
         /api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan
         Yōkipack detects, which is saved with the function.
         A plan in the request replaces the detected one, and env and secrets set the function's variables,
-        which are kept when the request leaves env out. The repository's own Containerfile or Dockerfile wins over a plan.
+        which are kept when the request leaves env out. A null value keeps that variable's saved value.
+        The repository's own Containerfile or Dockerfile wins over a plan.
       parameters:
       - description: repository, branch, function name, port, and optionally plan,
           env and secrets
