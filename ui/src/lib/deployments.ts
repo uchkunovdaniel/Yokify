@@ -1,6 +1,6 @@
 import { api } from '#lib/api.js';
 import { ago } from '#lib/containers.js';
-import type { Deployment, LogLine } from '#lib/types.js';
+import type { Deployment, LogLine, Plan } from '#lib/types.js';
 
 /** A deployment as GET /api/deployments sends it. */
 export interface ApiDeployment {
@@ -69,7 +69,16 @@ export function logLines(d: ApiDeployment): LogLine[] {
 export interface SavedFunction {
 	name: string;
 	source: 'image' | 'folder' | 'git';
-	settings: { image?: string; port?: number; plan?: unknown; address?: string };
+	settings: {
+		image?: string;
+		port?: number;
+		plan?: Plan;
+		address?: string;
+		env?: Record<string, string>; // secret values come back empty
+		secrets?: string[];
+		repo?: string;
+		branch?: string;
+	};
 	live?: number; // the deployment running now
 	rollbackTo?: number[]; // the deployments Roll back can return to, newest first
 	requests24h?: number | null; // its requests in the last 24 hours, null when they aren't counted

@@ -5,8 +5,13 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import type { Plan } from '#lib/types.js';
 
-	// detected is null when Yōkipack doesn't know the project.
-	let { plan = $bindable(), detected }: { plan: Plan; detected: Plan | null } = $props();
+	// detected is null when Yōkipack doesn't know the project. description
+	// replaces the sentence under the heading.
+	let {
+		plan = $bindable(),
+		detected,
+		description
+	}: { plan: Plan; detected: Plan | null; description?: string } = $props();
 
 	const fields = [
 		{ key: 'Image', label: 'Image' },
@@ -19,9 +24,10 @@
 <section class="flex flex-col">
 	<h2 class="type-heading">Build settings</h2>
 	<p class="mt-1 mb-3 max-w-[60ch] text-muted-foreground">
-		{detected
-			? "Yōkipack's suggestions for this project. Change anything that's off."
-			: "Yōkipack doesn't know this kind of project yet. Enter at least the image and the run command."}
+		{description ??
+			(detected
+				? "Yōkipack's suggestions for this project. Change anything that's off."
+				: "Yōkipack doesn't know this kind of project yet. Enter at least the image and the run command.")}
 	</p>
 	{#each fields as f (f.key)}
 		<div class="grid grid-cols-[96px_minmax(0,1fr)_72px] items-center gap-3 border-b py-2.5">

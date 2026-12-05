@@ -13,6 +13,15 @@
 
 	let shown = $state<Record<number, boolean>>({});
 
+	// When the page replaces the rows (a re-seed), the shown flags no longer match them.
+	let seen = rows;
+	$effect.pre(() => {
+		if (rows !== seen) {
+			seen = rows;
+			shown = {};
+		}
+	});
+
 	async function show(i: number) {
 		const row = rows[i];
 		if (row.saved && reveal) {
