@@ -229,7 +229,7 @@ const docTemplate = `{
         },
         "/api/functions/git": {
             "post": {
-                "description": "Downloads the newest commit of a GitHub branch, builds it and deploys it, streaming the build like\n/api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan\nYōkipack detects, which is saved with the function.\nA plan in the request replaces the detected one, and env and secrets set the function's variables,\nwhich are kept when the request leaves env out. A null value keeps that variable's saved value.\nThe repository's own Containerfile or Dockerfile wins over a plan.",
+                "description": "Downloads the newest commit of a GitHub branch, builds it and deploys it, streaming the build like\n/api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan\nYōkipack detects, which is saved with the function.\nA plan in the request replaces the detected one, and env and secrets set the function's variables,\nwhich are kept when the request leaves env out. A null value keeps that variable's saved value.\nThe repository's own Containerfile or Dockerfile wins over a plan. Public repositories deploy\nwithout the GitHub App too.",
                 "tags": [
                     "GitHub"
                 ],
@@ -430,7 +430,7 @@ const docTemplate = `{
         },
         "/api/github/branches": {
             "get": {
-                "description": "The branches of a GitHub repository Yōkify can read, by name in alphabetical order. A repository\nwith very many branches lists its first 1000.",
+                "description": "The branches of a GitHub repository Yōkify can read, by name in alphabetical order. A repository\nwith very many branches lists its first 1000. Like get-repository, it works without the GitHub App\nfor public repositories.",
                 "tags": [
                     "GitHub"
                 ],
@@ -459,7 +459,7 @@ const docTemplate = `{
         },
         "/api/github/detect": {
             "post": {
-                "description": "Downloads the newest commit of a GitHub branch and asks Yōkipack for its build settings, as\n/api/yokipack/detect does for a folder.",
+                "description": "Downloads the newest commit of a GitHub branch and asks Yōkipack for its build settings, as\n/api/yokipack/detect does for a folder. Public repositories work without the GitHub App too.",
                 "tags": [
                     "GitHub"
                 ],
@@ -542,6 +542,25 @@ const docTemplate = `{
                     "GitHub"
                 ],
                 "summary": "get-repositories",
+                "responses": {}
+            }
+        },
+        "/api/github/repository": {
+            "get": {
+                "description": "One GitHub repository Yōkify can read, with its default branch: any public repository, and the\nprivate ones the GitHub App was given. Without the app, Yōkify reads public repositories\nanonymously, which GitHub allows 60 requests an hour.",
+                "tags": [
+                    "GitHub"
+                ],
+                "summary": "get-repository",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the repository, owner/name",
+                        "name": "repo",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
                 "responses": {}
             }
         },

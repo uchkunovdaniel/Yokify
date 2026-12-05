@@ -185,10 +185,38 @@ func (s *Server) GetRepositories(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, list, nil)
 }
 
+// GetRepository get-repository
+// @Summary get-repository
+// @Description One GitHub repository Yōkify can read, with its default branch: any public repository, and the
+// @Description private ones the GitHub App was given. Without the app, Yōkify reads public repositories
+// @Description anonymously, which GitHub allows 60 requests an hour.
+// @Tags GitHub
+// @Param repo query string true "the repository, owner/name"
+// @Router /api/github/repository [GET]
+func (s *Server) GetRepository(w http.ResponseWriter, r *http.Request) {
+	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
+	if repo == "" {
+		http.Error(w, "repo is required", http.StatusBadRequest)
+		return
+	}
+	access, ok := s.githubAccess(w, r)
+	if !ok {
+		return
+	}
+	found, err := s.gh.Repo(r.Context(), access, repo)
+	if err != nil {
+		status, message := repoError(repo, "", err)
+		http.Error(w, message, status)
+		return
+	}
+	writeJSON(w, found, nil)
+}
+
 // GetBranches get-branches
 // @Summary get-branches
 // @Description The branches of a GitHub repository Yōkify can read, by name in alphabetical order. A repository
-// @Description with very many branches lists its first 1000.
+// @Description with very many branches lists its first 1000. Like get-repository, it works without the GitHub App
+// @Description for public repositories.
 // @Tags GitHub
 // @Param repo query string true "the repository, owner/name"
 // @Router /api/github/branches [GET]
@@ -198,11 +226,11 @@ func (s *Server) GetBranches(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "repo is required", http.StatusBadRequest)
 		return
 	}
-	g, ok := s.installedGitHub(w, r)
+	access, ok := s.githubAccess(w, r)
 	if !ok {
 		return
 	}
-	names, err := s.gh.Branches(r.Context(), appOf(g), g.InstallationID, repo)
+	names, err := s.gh.Branches(r.Context(), access, repo)
 	if err != nil {
 		status, message := repoError(repo, "", err)
 		http.Error(w, message, status)
@@ -220,7 +248,8 @@ func (s *Server) GetBranches(w http.ResponseWriter, r *http.Request) {
 // @Tags GitHub
 // @Description A plan in the request replaces the detected one, and env and secrets set the function's variables,
 // @Description which are kept when the request leaves env out. A null value keeps that variable's saved value.
-// @Description The repository's own Containerfile or Dockerfile wins over a plan.
+// @Description The repository's own Containerfile or Dockerfile wins over a plan. Public repositories deploy
+// @Description without the GitHub App too.
 // @Param request body gitDeployRequest true "repository, branch, function name, port, and optionally plan, env and secrets"
 // @Router /api/functions/git [POST]
 func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
@@ -260,12 +289,11 @@ func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	g, ok := s.installedGitHub(w, r)
+	access, ok := s.githubAccess(w, r)
 	if !ok {
 		return
 	}
-	app := appOf(g)
-	head, err := s.gh.BranchHead(r.Context(), app, g.InstallationID, req.Repo, req.Branch)
+	head, err := s.gh.BranchHead(r.Context(), access, req.Repo, req.Branch)
 	if err != nil {
 		status, message := repoError(req.Repo, req.Branch, err)
 		http.Error(w, message, status)
@@ -292,7 +320,7 @@ func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 	// is kept with the deployment.
 	stream := newBuildStream(w)
 	ctx := s.follow(r.Context(), deployment, stream)
-	response, err := s.deployCommit(ctx, stream, app, g.InstallationID, deployment, req.Name, head, settings, ports)
+	response, err := s.deployCommit(ctx, stream, access, deployment, req.Name, head, settings, ports)
 	if err = deployError(ctx, err); err == nil {
 		stream.Log("Started " + req.Name)
 	}
@@ -304,12 +332,12 @@ func (s *Server) DeployRepository(w http.ResponseWriter, r *http.Request) {
 // Yōkipack's plan builds it, the plan is saved with the function's settings.
 // Once the plan is settled, the deployment records the hash of the settings
 // it builds with.
-func (s *Server) deployCommit(ctx context.Context, stream *buildStream, app github.App, installation int64,
+func (s *Server) deployCommit(ctx context.Context, stream *buildStream, access github.Access,
 	deployment int64, name string, head github.Commit, settings functionSettings, ports []podman.PortMapping,
 ) (types.ContainerCreateResponse, error) {
 	var none types.ContainerCreateResponse
 	stream.Log(fmt.Sprintf("Downloading %s at %s: %s", settings.Repo, shortSHA(head.SHA), head.Message))
-	dir, err := s.fetchCommit(ctx, app, installation, settings.Repo, head.SHA)
+	dir, err := s.fetchCommit(ctx, access, settings.Repo, head.SHA)
 	if dir != "" {
 		defer func() { _ = os.RemoveAll(dir) }()
 	}
@@ -361,12 +389,12 @@ func (s *Server) saveFunctionSettings(ctx context.Context, name string, settings
 
 // fetchCommit downloads the commit and unpacks it into a new temporary
 // folder. The caller removes the folder, also when an error comes with it.
-func (s *Server) fetchCommit(ctx context.Context, app github.App, installation int64, repo, sha string) (string, error) {
+func (s *Server) fetchCommit(ctx context.Context, access github.Access, repo, sha string) (string, error) {
 	dir, err := os.MkdirTemp("", "yokify-git-")
 	if err != nil {
 		return "", err
 	}
-	body, err := s.gh.Tarball(ctx, app, installation, repo, sha)
+	body, err := s.gh.Tarball(ctx, access, repo, sha)
 	if err != nil {
 		return dir, err
 	}
@@ -385,7 +413,7 @@ type gitDetectResponse struct {
 // DetectRepository detect-repository
 // @Summary detect-repository
 // @Description Downloads the newest commit of a GitHub branch and asks Yōkipack for its build settings, as
-// @Description /api/yokipack/detect does for a folder.
+// @Description /api/yokipack/detect does for a folder. Public repositories work without the GitHub App too.
 // @Tags GitHub
 // @Param request body object true "repo (owner/name) and branch"
 // @Router /api/github/detect [POST]
@@ -403,18 +431,17 @@ func (s *Server) DetectRepository(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "repo and branch are required", http.StatusBadRequest)
 		return
 	}
-	g, ok := s.installedGitHub(w, r)
+	access, ok := s.githubAccess(w, r)
 	if !ok {
 		return
 	}
-	app := appOf(g)
-	head, err := s.gh.BranchHead(r.Context(), app, g.InstallationID, req.Repo, req.Branch)
+	head, err := s.gh.BranchHead(r.Context(), access, req.Repo, req.Branch)
 	if err != nil {
 		status, message := repoError(req.Repo, req.Branch, err)
 		http.Error(w, message, status)
 		return
 	}
-	dir, err := s.fetchCommit(r.Context(), app, g.InstallationID, req.Repo, head.SHA)
+	dir, err := s.fetchCommit(r.Context(), access, req.Repo, head.SHA)
 	if dir != "" {
 		defer func() { _ = os.RemoveAll(dir) }()
 	}
@@ -444,6 +471,22 @@ func (s *Server) installedGitHub(w http.ResponseWriter, r *http.Request) (store.
 	return store.GitHub{}, false
 }
 
+// githubAccess is how Yōkify reads repositories: through the installed app,
+// or anonymously without one, which reads public repositories only. It
+// answers 500 and reports false when the database can't be read.
+func (s *Server) githubAccess(w http.ResponseWriter, r *http.Request) (github.Access, bool) {
+	g, err := s.db.GetGitHub(r.Context())
+	switch {
+	case err == nil && g.InstallationID != 0:
+		return github.Access{App: appOf(g), Installation: g.InstallationID}, true
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return github.Access{}, false
+	default:
+		return github.Access{}, true
+	}
+}
+
 // repoError turns a failure to find a branch's newest commit into an answer.
 func repoError(repo, branch string, err error) (int, string) {
 	var gh *github.Error
@@ -452,8 +495,13 @@ func repoError(repo, branch string, err error) (int, string) {
 		return http.StatusBadRequest, err.Error()
 	case errors.As(err, &gh) && gh.Status == http.StatusUnprocessableEntity:
 		return http.StatusNotFound, fmt.Sprintf("%s has no branch %s.", repo, branch)
+	case errors.As(err, &gh) && (gh.Status == http.StatusForbidden || gh.Status == http.StatusTooManyRequests) &&
+		strings.Contains(strings.ToLower(gh.Message), "rate limit"):
+		return http.StatusTooManyRequests, "GitHub's request limit is reached for now; try again later. " +
+			"Without the GitHub App it allows 60 requests an hour, and connecting it in Settings raises that."
 	case errors.As(err, &gh) && (gh.Status == http.StatusNotFound || gh.Status == http.StatusForbidden):
-		return http.StatusNotFound, fmt.Sprintf("Yōkify can't read %s; check the app's repository access on GitHub.", repo)
+		return http.StatusNotFound, fmt.Sprintf("Yōkify can't read %s: it doesn't exist, "+
+			"or it's private and the GitHub App can't read it.", repo)
 	case errors.As(err, &gh) && gh.Status == http.StatusConflict:
 		return http.StatusConflict, fmt.Sprintf("%s is empty.", repo)
 	default:
@@ -474,12 +522,11 @@ func (s *Server) redeployGit(w http.ResponseWriter, r *http.Request, fn store.Fu
 		http.Error(w, "the last deploy's settings weren't saved, so deploy it again from New function", http.StatusConflict)
 		return
 	}
-	g, ok := s.installedGitHub(w, r)
+	access, ok := s.githubAccess(w, r)
 	if !ok {
 		return
 	}
-	app := appOf(g)
-	head, err := s.gh.BranchHead(r.Context(), app, g.InstallationID, settings.Repo, settings.Branch)
+	head, err := s.gh.BranchHead(r.Context(), access, settings.Repo, settings.Branch)
 	if err != nil {
 		status, message := repoError(settings.Repo, settings.Branch, err)
 		http.Error(w, message, status)
@@ -510,7 +557,7 @@ func (s *Server) redeployGit(w http.ResponseWriter, r *http.Request, fn store.Fu
 	}
 	stream := newBuildStream(w)
 	ctx := s.follow(r.Context(), deployment, stream)
-	response, err := s.deployCommit(ctx, stream, app, g.InstallationID, deployment, fn.Name, head, settings, ports)
+	response, err := s.deployCommit(ctx, stream, access, deployment, fn.Name, head, settings, ports)
 	if err = deployError(ctx, err); err == nil {
 		stream.Log("Started " + fn.Name)
 	}

@@ -248,6 +248,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/github/installed", s.GitHubInstalled)
 	mux.HandleFunc("DELETE /api/github", s.DisconnectGitHub)
 	mux.HandleFunc("GET /api/github/repositories", s.GetRepositories)
+	mux.HandleFunc("GET /api/github/repository", s.GetRepository)
 	mux.HandleFunc("GET /api/github/branches", s.GetBranches)
 	mux.HandleFunc("POST /api/github/detect", s.DetectRepository)
 	mux.HandleFunc("POST /api/functions/git", s.DeployRepository)
