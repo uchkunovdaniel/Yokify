@@ -15,6 +15,68 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/api/auth": {
+            "get": {
+                "description": "Whether the account exists yet, and who is signed in. Needs no session.",
+                "tags": [
+                    "Account"
+                ],
+                "summary": "get-auth",
+                "responses": {}
+            }
+        },
+        "/api/auth/login": {
+            "post": {
+                "description": "Signs in with the account's username and password, setting a session cookie for 30 days. After 5\nwrong passwords from one address, it refuses that address for a minute.",
+                "tags": [
+                    "Account"
+                ],
+                "summary": "login",
+                "parameters": [
+                    {
+                        "description": "username and password",
+                        "name": "account",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.credentials"
+                        }
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/auth/logout": {
+            "post": {
+                "description": "Signs this browser out: its session ends and its cookie is cleared.",
+                "tags": [
+                    "Account"
+                ],
+                "summary": "logout",
+                "responses": {}
+            }
+        },
+        "/api/auth/register": {
+            "post": {
+                "description": "Creates the owner's account and signs in. It works only on first launch, while there is no account.\nThe password is stored as an Argon2id hash with its own random salt.",
+                "tags": [
+                    "Account"
+                ],
+                "summary": "register",
+                "parameters": [
+                    {
+                        "description": "username, and a password of 8 characters or more",
+                        "name": "account",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.credentials"
+                        }
+                    }
+                ],
+                "responses": {}
+            }
+        },
         "/api/containers": {
             "get": {
                 "description": "get-containers",
@@ -733,6 +795,17 @@ const docTemplate = `{
                 },
                 "start": {
                     "type": "boolean"
+                }
+            }
+        },
+        "server.credentials": {
+            "type": "object",
+            "properties": {
+                "password": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
                 }
             }
         },

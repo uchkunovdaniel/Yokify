@@ -1,3 +1,7 @@
+import { goto } from '$app/navigation';
+import { navigating } from '$app/state';
+import { authPages, loginPath } from '#lib/auth-pages.js';
+
 type Fetch = typeof fetch;
 
 async function request(f: Fetch, path: string, init?: RequestInit): Promise<Response> {
@@ -7,8 +11,17 @@ async function request(f: Fetch, path: string, init?: RequestInit): Promise<Resp
 	} catch {
 		throw new Error('The Yōkify server is not running.');
 	}
+	if (res.status === 401 && !path.startsWith('/auth')) signedOut();
 	if (!res.ok) throw new Error((await res.text()).trim() || `The server answered ${res.status}.`);
 	return res;
+}
+
+// The session ended while a page was open, so it goes to sign-in. During a
+// navigation the layout's load does that. location, unlike page.url, is right
+// before the first page has loaded too.
+function signedOut() {
+	if (navigating.to || authPages.includes(location.pathname)) return;
+	void goto(loginPath(location), { invalidateAll: true });
 }
 
 export async function api<T = unknown>(f: Fetch, path: string, init?: RequestInit): Promise<T> {

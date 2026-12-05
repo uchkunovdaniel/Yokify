@@ -40,6 +40,13 @@ definitions:
     required:
     - image
     type: object
+  server.credentials:
+    properties:
+      password:
+        type: string
+      username:
+        type: string
+    type: object
   server.envUpdate:
     properties:
       env:
@@ -88,6 +95,53 @@ definitions:
 info:
   contact: {}
 paths:
+  /api/auth:
+    get:
+      description: Whether the account exists yet, and who is signed in. Needs no
+        session.
+      responses: {}
+      summary: get-auth
+      tags:
+      - Account
+  /api/auth/login:
+    post:
+      description: |-
+        Signs in with the account's username and password, setting a session cookie for 30 days. After 5
+        wrong passwords from one address, it refuses that address for a minute.
+      parameters:
+      - description: username and password
+        in: body
+        name: account
+        required: true
+        schema:
+          $ref: '#/definitions/server.credentials'
+      responses: {}
+      summary: login
+      tags:
+      - Account
+  /api/auth/logout:
+    post:
+      description: 'Signs this browser out: its session ends and its cookie is cleared.'
+      responses: {}
+      summary: logout
+      tags:
+      - Account
+  /api/auth/register:
+    post:
+      description: |-
+        Creates the owner's account and signs in. It works only on first launch, while there is no account.
+        The password is stored as an Argon2id hash with its own random salt.
+      parameters:
+      - description: username, and a password of 8 characters or more
+        in: body
+        name: account
+        required: true
+        schema:
+          $ref: '#/definitions/server.credentials'
+      responses: {}
+      summary: register
+      tags:
+      - Account
   /api/containers:
     get:
       description: get-containers

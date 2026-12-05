@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"log"
 	"net/http"
 	"os"
@@ -21,10 +22,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pm, err := podman.ConnectPodman(ctx)
-	if err != nil {
-		log.Fatal(err)
-	}
+	resetAccount := flag.Bool("reset-account", false,
+		"delete the account and its sessions, so the next launch asks for a new one, then exit")
+	flag.Parse()
 
 	dbPath, err := store.DefaultPath()
 	if err != nil {
@@ -36,6 +36,18 @@ func main() {
 	}
 	defer func() { _ = db.Close() }()
 	log.Printf("database: %s", dbPath)
+	if *resetAccount {
+		if err := db.DeleteUser(ctx); err != nil {
+			log.Fatal(err)
+		}
+		log.Print("account deleted; the next launch asks for a new one")
+		return
+	}
+
+	pm, err := podman.ConnectPodman(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
 	unfinished, err := db.FailUnfinished(ctx)
 	if err != nil {
 		log.Fatal(err)

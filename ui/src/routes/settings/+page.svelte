@@ -1,9 +1,7 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
-	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
@@ -14,14 +12,23 @@
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { invalidateAll, replaceState } from '$app/navigation';
 	import { disconnectGitHub, type GitHubState } from '#lib/github.js';
+	import { signOut } from '#lib/auth.js';
 
 	// settings and error come from +page.ts (GET /api/settings).
 	let { data } = $props();
 
-	let engineChoice = $state('podman');
+	const username = $derived<string>(page.data.auth?.username ?? '');
+	let signingOut = $state(false);
 
-	let domain = $state('localhost');
-	let autoStopDefault = $state(false);
+	async function leave() {
+		signingOut = true;
+		try {
+			await signOut(fetch);
+		} catch (e) {
+			toast.error((e as Error).message);
+			signingOut = false;
+		}
+	}
 	const github = $derived<GitHubState | null>(data.github);
 	let disconnecting = $state(false);
 
@@ -56,7 +63,7 @@
 		}
 	}
 
-	const sections = ['Engine', 'Git', 'Defaults', 'Rollback', 'Users', 'Updates'];
+	const sections = ['Account', 'Git', 'Rollback'];
 
 	const rollbackChoices: { v: Rollback; t: string; d: string }[] = [
 		{
@@ -142,43 +149,24 @@
 	</nav>
 
 	<div class="flex max-w-2xl min-w-0 flex-1 flex-col gap-8">
-		<section id="engine" class="flex flex-col gap-4">
-			<div>
-				<h2 class="type-heading">Container engine</h2>
-				<p class="mt-1 text-muted-foreground">
-					Builds and runs your functions. Changing it applies to the next deploy.
-				</p>
+		<section id="account" class="flex flex-col gap-2">
+			<h2 class="type-heading">Account</h2>
+			<p class="mb-2 text-muted-foreground">
+				The one account that signs in to this Yōkify. Its password is stored only as an Argon2id
+				hash.
+			</p>
+			<div class="flex flex-wrap items-center gap-3 border-t py-3">
+				<div class="min-w-40 flex-1">
+					<div class="font-medium">{username}</div>
+					<div class="type-label">Signed in on this browser</div>
+				</div>
+				<Button variant="outline" size="sm" onclick={leave} disabled={signingOut}>Sign out</Button>
 			</div>
-			<RadioGroup.Root bind:value={engineChoice} class="grid gap-3 sm:grid-cols-2">
-				{#each [{ v: 'podman', t: 'Podman', d: 'Rootless, no background daemon.' }, { v: 'docker', t: 'Docker', d: 'Uses Docker Engine if it is installed.' }] as o (o.v)}
-					<Label
-						for="engine-{o.v}"
-						class="flex cursor-pointer items-start gap-3 rounded-xl border p-4 has-[[data-state=checked]]:border-teal has-[[data-state=checked]]:bg-teal-tint"
-					>
-						<RadioGroup.Item value={o.v} id="engine-{o.v}" class="mt-0.5" />
-						<span class="flex flex-col gap-1">
-							<span class="flex items-center gap-2 font-medium">
-								{o.t}
-								{#if o.v === 'podman'}<Badge variant="secondary">Default</Badge>{/if}
-							</span>
-							<span class="font-normal text-muted-foreground">{o.d}</span>
-						</span>
-					</Label>
-				{/each}
-			</RadioGroup.Root>
-			<div class="flex items-center justify-between gap-4">
-				<span class="flex items-center gap-2 text-muted-foreground">
-					<span class="size-1.5 rounded-full bg-ink-3"></span>
-					Not connected
-				</span>
-				<Button
-					variant="outline"
-					onclick={() =>
-						toast('Not connected yet', { description: 'The Yōkify server is not running.' })}
-				>
-					Test connection
-				</Button>
-			</div>
+			<p class="type-label border-t pt-3">
+				Forgot the password? Stop Yōkify and start it once with
+				<span class="type-mono">-reset-account</span>. That deletes the account, and the next launch
+				asks for a new one. Functions and settings stay.
+			</p>
 		</section>
 
 		<Separator />
@@ -234,52 +222,7 @@
 					</Button>
 				{/if}
 			</div>
-			{#each ['GitLab', 'Bitbucket'] as name (name)}
-				<div class="flex flex-wrap items-center gap-3 border-t py-3">
-					<div class="min-w-40 flex-1">
-						<div class="font-medium">{name}</div>
-						<div class="type-label">Coming later</div>
-					</div>
-					<Button variant="outline" size="sm" disabled>Connect {name}</Button>
-				</div>
-			{/each}
 		</section>
-
-		<Separator />
-
-		<form
-			id="defaults"
-			class="flex flex-col gap-5"
-			onsubmit={(e) => {
-				e.preventDefault();
-				toast('Saved defaults', { description: 'New functions use these settings.' });
-			}}
-		>
-			<div>
-				<h2 class="type-heading">Defaults for new functions</h2>
-				<p class="mt-1 text-muted-foreground">
-					Each function can change these in its own settings.
-				</p>
-			</div>
-			<div class="flex max-w-sm flex-col gap-2">
-				<Label for="domain">Base address</Label>
-				<Input id="domain" class="type-mono" bind:value={domain} />
-				<span class="type-label">
-					Functions are reachable at <span class="type-mono">{domain}:PORT</span>.
-				</span>
-			</div>
-			<div class="flex items-start justify-between gap-6">
-				<div>
-					<Label for="autostop-default">Stop idle functions</Label>
-					<p class="mt-1 text-muted-foreground">
-						Off by default. Saves memory on small machines; the first request after a stop waits for
-						the start.
-					</p>
-				</div>
-				<Switch id="autostop-default" bind:checked={autoStopDefault} />
-			</div>
-			<div><Button type="submit">Save</Button></div>
-		</form>
 
 		<Separator />
 
