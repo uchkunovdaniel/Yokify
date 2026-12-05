@@ -229,14 +229,14 @@ const docTemplate = `{
         },
         "/api/functions/git": {
             "post": {
-                "description": "Downloads the newest commit of a GitHub branch, builds it and deploys it, streaming the build like\n/api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan\nYōkipack detects, which is saved with the function.",
+                "description": "Downloads the newest commit of a GitHub branch, builds it and deploys it, streaming the build like\n/api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan\nYōkipack detects, which is saved with the function.\nA plan in the request replaces the detected one, and env and secrets set the function's variables,\nwhich are kept when the request leaves env out. The repository's own Containerfile or Dockerfile wins over a plan.",
                 "tags": [
                     "GitHub"
                 ],
                 "summary": "deploy-repository",
                 "parameters": [
                     {
-                        "description": "repository, branch, function name and port",
+                        "description": "repository, branch, function name, port, and optionally plan, env and secrets",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -353,6 +353,27 @@ const docTemplate = `{
                     "GitHub"
                 ],
                 "summary": "connect-github",
+                "responses": {}
+            }
+        },
+        "/api/github/detect": {
+            "post": {
+                "description": "Downloads the newest commit of a GitHub branch and asks Yōkipack for its build settings, as\n/api/yokipack/detect does for a folder.",
+                "tags": [
+                    "GitHub"
+                ],
+                "summary": "detect-repository",
+                "parameters": [
+                    {
+                        "description": "repo (owner/name) and branch",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
                 "responses": {}
             }
         },
@@ -600,8 +621,19 @@ const docTemplate = `{
                 "branch": {
                     "type": "string"
                 },
+                "env": {
+                    "description": "left out, the saved variables are kept",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
                 "name": {
                     "type": "string"
+                },
+                "plan": {
+                    "description": "Yōkipack's plan as edited; left out, Yōkipack detects it",
+                    "type": "object"
                 },
                 "port": {
                     "description": "the port the app listens on, 0 for none",
@@ -610,6 +642,13 @@ const docTemplate = `{
                 "repo": {
                     "description": "owner/name",
                     "type": "string"
+                },
+                "secrets": {
+                    "description": "the names in env whose values the API hides",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },

@@ -242,6 +242,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/github/installed", s.GitHubInstalled)
 	mux.HandleFunc("DELETE /api/github", s.DisconnectGitHub)
 	mux.HandleFunc("GET /api/github/repositories", s.GetRepositories)
+	mux.HandleFunc("POST /api/github/detect", s.DetectRepository)
 	mux.HandleFunc("POST /api/functions/git", s.DeployRepository)
 	return http.NewCrossOriginProtection().Handler(mux)
 }

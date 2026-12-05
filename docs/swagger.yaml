@@ -43,14 +43,27 @@ definitions:
     properties:
       branch:
         type: string
+      env:
+        additionalProperties:
+          type: string
+        description: left out, the saved variables are kept
+        type: object
       name:
         type: string
+      plan:
+        description: Yōkipack's plan as edited; left out, Yōkipack detects it
+        type: object
       port:
         description: the port the app listens on, 0 for none
         type: integer
       repo:
         description: owner/name
         type: string
+      secrets:
+        description: the names in env whose values the API hides
+        items:
+          type: string
+        type: array
     type: object
   server.renderRequest:
     type: object
@@ -287,8 +300,11 @@ paths:
         Downloads the newest commit of a GitHub branch, builds it and deploys it, streaming the build like
         /api/containers/build. A repository without a Containerfile or Dockerfile is built from the plan
         Yōkipack detects, which is saved with the function.
+        A plan in the request replaces the detected one, and env and secrets set the function's variables,
+        which are kept when the request leaves env out. The repository's own Containerfile or Dockerfile wins over a plan.
       parameters:
-      - description: repository, branch, function name and port
+      - description: repository, branch, function name, port, and optionally plan,
+          env and secrets
         in: body
         name: request
         required: true
@@ -323,6 +339,22 @@ paths:
         made, it goes on to install it, or back to Settings.
       responses: {}
       summary: connect-github
+      tags:
+      - GitHub
+  /api/github/detect:
+    post:
+      description: |-
+        Downloads the newest commit of a GitHub branch and asks Yōkipack for its build settings, as
+        /api/yokipack/detect does for a folder.
+      parameters:
+      - description: repo (owner/name) and branch
+        in: body
+        name: request
+        required: true
+        schema:
+          type: object
+      responses: {}
+      summary: detect-repository
       tags:
       - GitHub
   /api/github/installed:
