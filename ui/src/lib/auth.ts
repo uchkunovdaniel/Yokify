@@ -1,3 +1,4 @@
+import { goto } from '$app/navigation';
 import { api } from '#lib/api.js';
 
 type Fetch = typeof fetch;
@@ -31,4 +32,10 @@ export function login(f: Fetch, username: string, password: string) {
 
 export function logout(f: Fetch) {
 	return api<null>(f, '/auth/logout', { method: 'POST' });
+}
+
+/** Signs this browser out and shows the sign-in page. */
+export async function signOut(f: Fetch) {
+	await logout(f);
+	await goto('/login', { invalidateAll: true });
 }
