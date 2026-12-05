@@ -33,6 +33,30 @@ export function getRepositories(f: typeof fetch) {
 	return api<Repository[]>(f, '/github/repositories');
 }
 
+/** One repository Yōkify can read, public or given to the GitHub App, as GET /api/github/repository sends it. */
+export function getRepository(f: typeof fetch, repo: string) {
+	return api<Repository>(f, `/github/repository?repo=${encodeURIComponent(repo)}`);
+}
+
+/**
+ * owner/name from what someone types: owner/name, or a github.com link to the
+ * repository or to a page in it. '' when it's neither.
+ */
+export function repoFromText(text: string): string {
+	const m = text
+		.trim()
+		.match(
+			/^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/)?([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?(?:[/?#].*)?$/
+		);
+	if (!m || m[2] === '.' || m[2] === '..') return '';
+	return `${m[1]}/${m[2]}`;
+}
+
+/** The repository's branch names, in alphabetical order, as GET /api/github/branches sends them. */
+export function getBranches(f: typeof fetch, repo: string) {
+	return api<string[]>(f, `/github/branches?repo=${encodeURIComponent(repo)}`);
+}
+
 /** Deploys a branch's newest commit, passing each line of the build to onLog. Returns the new container's ID. */
 export function deployRepository(
 	f: typeof fetch,

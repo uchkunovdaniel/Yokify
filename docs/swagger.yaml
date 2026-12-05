@@ -373,7 +373,8 @@ paths:
         Yōkipack detects, which is saved with the function.
         A plan in the request replaces the detected one, and env and secrets set the function's variables,
         which are kept when the request leaves env out. A null value keeps that variable's saved value.
-        The repository's own Containerfile or Dockerfile wins over a plan.
+        The repository's own Containerfile or Dockerfile wins over a plan. Public repositories deploy
+        without the GitHub App too.
       parameters:
       - description: repository, branch, function name, port, and optionally plan,
           env and secrets
@@ -403,6 +404,22 @@ paths:
       summary: get-github
       tags:
       - GitHub
+  /api/github/branches:
+    get:
+      description: |-
+        The branches of a GitHub repository Yōkify can read, by name in alphabetical order. A repository
+        with very many branches lists its first 1000. Like get-repository, it works without the GitHub App
+        for public repositories.
+      parameters:
+      - description: the repository, owner/name
+        in: query
+        name: repo
+        required: true
+        type: string
+      responses: {}
+      summary: get-branches
+      tags:
+      - GitHub
   /api/github/connect:
     get:
       description: |-
@@ -417,7 +434,7 @@ paths:
     post:
       description: |-
         Downloads the newest commit of a GitHub branch and asks Yōkipack for its build settings, as
-        /api/yokipack/detect does for a folder.
+        /api/yokipack/detect does for a folder. Public repositories work without the GitHub App too.
       parameters:
       - description: repo (owner/name) and branch
         in: body
@@ -477,6 +494,22 @@ paths:
         branch.
       responses: {}
       summary: get-repositories
+      tags:
+      - GitHub
+  /api/github/repository:
+    get:
+      description: |-
+        One GitHub repository Yōkify can read, with its default branch: any public repository, and the
+        private ones the GitHub App was given. Without the app, Yōkify reads public repositories
+        anonymously, which GitHub allows 60 requests an hour.
+      parameters:
+      - description: the repository, owner/name
+        in: query
+        name: repo
+        required: true
+        type: string
+      responses: {}
+      summary: get-repository
       tags:
       - GitHub
   /api/images:

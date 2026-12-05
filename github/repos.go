@@ -21,6 +21,22 @@ type Repository struct {
 	Private       bool   `json:"private"`
 }
 
+// Access is how a call reads repositories: through the app's installation,
+// or, with no installation, anonymously. An anonymous call reads only public
+// repositories, and GitHub allows 60 of them an hour from one address.
+type Access struct {
+	App          App
+	Installation int64 // 0 for an anonymous call
+}
+
+// auth is the token a call with a sends, "" for an anonymous one.
+func (c *Client) auth(ctx context.Context, a Access) (string, error) {
+	if a.Installation == 0 {
+		return "", nil
+	}
+	return c.Token(ctx, a.App, a.Installation)
+}
+
 // Commit is a commit as a deploy records it.
 type Commit struct {
 	SHA     string
@@ -60,9 +76,64 @@ func (c *Client) Repositories(ctx context.Context, app App, installation int64) 
 	return list, nil
 }
 
+// Repo looks up one repository: any public one, or a private one the
+// installation can read.
+func (c *Client) Repo(ctx context.Context, a Access, repo string) (Repository, error) {
+	base, err := repoPath(repo)
+	if err != nil {
+		return Repository{}, err
+	}
+	tok, err := c.auth(ctx, a)
+	if err != nil {
+		return Repository{}, err
+	}
+	var out struct {
+		FullName      string `json:"full_name"`
+		DefaultBranch string `json:"default_branch"`
+		Private       bool   `json:"private"`
+	}
+	if err := c.do(ctx, http.MethodGet, base, tok, &out); err != nil {
+		return Repository{}, fmt.Errorf("look up %s: %w", repo, err)
+	}
+	return Repository{FullName: out.FullName, DefaultBranch: out.DefaultBranch, Private: out.Private}, nil
+}
+
+// maxBranches is how many branches Branches lists at most.
+const maxBranches = 1000
+
+// Branches lists the repository's branch names, as GitHub orders them, up to
+// maxBranches.
+func (c *Client) Branches(ctx context.Context, a Access, repo string) ([]string, error) {
+	base, err := repoPath(repo)
+	if err != nil {
+		return nil, err
+	}
+	tok, err := c.auth(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for page := 1; len(names) < maxBranches; page++ {
+		var out []struct {
+			Name string `json:"name"`
+		}
+		path := fmt.Sprintf("%s/branches?per_page=100&page=%d", base, page)
+		if err := c.do(ctx, http.MethodGet, path, tok, &out); err != nil {
+			return nil, fmt.Errorf("list the branches of %s: %w", repo, err)
+		}
+		for _, b := range out {
+			names = append(names, b.Name)
+		}
+		if len(out) < 100 {
+			break
+		}
+	}
+	return names[:min(len(names), maxBranches)], nil
+}
+
 // BranchHead is the newest commit on the branch. A missing branch comes back
 // as GitHub's 422, an unreadable repository as its 404.
-func (c *Client) BranchHead(ctx context.Context, app App, installation int64, repo, branch string) (Commit, error) {
+func (c *Client) BranchHead(ctx context.Context, a Access, repo, branch string) (Commit, error) {
 	base, err := repoPath(repo)
 	if err != nil {
 		return Commit{}, err
@@ -70,7 +141,7 @@ func (c *Client) BranchHead(ctx context.Context, app App, installation int64, re
 	if slices.ContainsFunc(strings.Split(branch, "/"), badSegment) {
 		return Commit{}, fmt.Errorf("%w: branch %q", ErrBadRepo, branch)
 	}
-	tok, err := c.Token(ctx, app, installation)
+	tok, err := c.auth(ctx, a)
 	if err != nil {
 		return Commit{}, err
 	}
@@ -93,12 +164,12 @@ func (c *Client) BranchHead(ctx context.Context, app App, installation int64, re
 
 // Tarball downloads the commit as a gzipped tar archive, whose entries sit in
 // one top folder. The caller closes it.
-func (c *Client) Tarball(ctx context.Context, app App, installation int64, repo, sha string) (io.ReadCloser, error) {
+func (c *Client) Tarball(ctx context.Context, a Access, repo, sha string) (io.ReadCloser, error) {
 	base, err := repoPath(repo)
 	if err != nil {
 		return nil, err
 	}
-	tok, err := c.Token(ctx, app, installation)
+	tok, err := c.auth(ctx, a)
 	if err != nil {
 		return nil, err
 	}
