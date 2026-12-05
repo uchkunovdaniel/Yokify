@@ -417,6 +417,25 @@
                 "responses": {}
             }
         },
+        "/api/github/branches": {
+            "get": {
+                "description": "The branches of a GitHub repository Yōkify can read, by name in alphabetical order. A repository\nwith very many branches lists its first 1000.",
+                "tags": [
+                    "GitHub"
+                ],
+                "summary": "get-branches",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the repository, owner/name",
+                        "name": "repo",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {}
+            }
+        },
         "/api/github/connect": {
             "get": {
                 "description": "Starts connecting GitHub in the browser: a page that asks GitHub to create a private app for\nthis Yōkify. GitHub then sends the browser back to /api/github/manifest. With an app already\nmade, it goes on to install it, or back to Settings.",

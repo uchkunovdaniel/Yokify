@@ -60,6 +60,39 @@ func (c *Client) Repositories(ctx context.Context, app App, installation int64) 
 	return list, nil
 }
 
+// maxBranches is how many branches Branches lists at most.
+const maxBranches = 1000
+
+// Branches lists the repository's branch names, as GitHub orders them, up to
+// maxBranches.
+func (c *Client) Branches(ctx context.Context, app App, installation int64, repo string) ([]string, error) {
+	base, err := repoPath(repo)
+	if err != nil {
+		return nil, err
+	}
+	tok, err := c.Token(ctx, app, installation)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for page := 1; len(names) < maxBranches; page++ {
+		var out []struct {
+			Name string `json:"name"`
+		}
+		path := fmt.Sprintf("%s/branches?per_page=100&page=%d", base, page)
+		if err := c.do(ctx, http.MethodGet, path, tok, &out); err != nil {
+			return nil, fmt.Errorf("list the branches of %s: %w", repo, err)
+		}
+		for _, b := range out {
+			names = append(names, b.Name)
+		}
+		if len(out) < 100 {
+			break
+		}
+	}
+	return names[:min(len(names), maxBranches)], nil
+}
+
 // BranchHead is the newest commit on the branch. A missing branch comes back
 // as GitHub's 422, an unreadable repository as its 404.
 func (c *Client) BranchHead(ctx context.Context, app App, installation int64, repo, branch string) (Commit, error) {

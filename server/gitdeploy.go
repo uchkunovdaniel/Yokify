@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"Yokify/github"
@@ -182,6 +183,33 @@ func (s *Server) GetRepositories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, list, nil)
+}
+
+// GetBranches get-branches
+// @Summary get-branches
+// @Description The branches of a GitHub repository Yōkify can read, by name in alphabetical order. A repository
+// @Description with very many branches lists its first 1000.
+// @Tags GitHub
+// @Param repo query string true "the repository, owner/name"
+// @Router /api/github/branches [GET]
+func (s *Server) GetBranches(w http.ResponseWriter, r *http.Request) {
+	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
+	if repo == "" {
+		http.Error(w, "repo is required", http.StatusBadRequest)
+		return
+	}
+	g, ok := s.installedGitHub(w, r)
+	if !ok {
+		return
+	}
+	names, err := s.gh.Branches(r.Context(), appOf(g), g.InstallationID, repo)
+	if err != nil {
+		status, message := repoError(repo, "", err)
+		http.Error(w, message, status)
+		return
+	}
+	slices.SortFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	writeJSON(w, names, nil)
 }
 
 // DeployRepository deploy-repository

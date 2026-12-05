@@ -403,6 +403,21 @@ paths:
       summary: get-github
       tags:
       - GitHub
+  /api/github/branches:
+    get:
+      description: |-
+        The branches of a GitHub repository Yōkify can read, by name in alphabetical order. A repository
+        with very many branches lists its first 1000.
+      parameters:
+      - description: the repository, owner/name
+        in: query
+        name: repo
+        required: true
+        type: string
+      responses: {}
+      summary: get-branches
+      tags:
+      - GitHub
   /api/github/connect:
     get:
       description: |-
