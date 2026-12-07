@@ -1,4 +1,19 @@
 definitions:
+  domain.Settings:
+    properties:
+      domain:
+        description: the base, such as apps.example.com
+        type: string
+      email:
+        description: for Let's Encrypt's notices
+        type: string
+      httpPort:
+        description: where Yōkify listens for HTTP; 80 when 0
+        type: integer
+      httpsPort:
+        description: where Yōkify listens for HTTPS; 443 when 0
+        type: integer
+    type: object
   podman.PortMapping:
     properties:
       containerPort:
@@ -83,6 +98,20 @@ definitions:
         items:
           type: string
         type: array
+    type: object
+  server.publicRequest:
+    properties:
+      public:
+        type: boolean
+    type: object
+  server.publishRequest:
+    properties:
+      dashboardPublic:
+        type: boolean
+      domain:
+        $ref: '#/definitions/domain.Settings'
+      provider:
+        type: string
     type: object
   server.renderRequest:
     type: object
@@ -399,6 +428,27 @@ paths:
       summary: put-plan
       tags:
       - Server
+  /api/functions/{name}/public:
+    put:
+      description: |-
+        Gives a function a public link at <name>.<base>, or takes it away. The name must be lowercase letters,
+        digits and hyphens, at most 63 characters, and not yokify, which is kept for the dashboard.
+      parameters:
+      - description: function name
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: public
+        in: body
+        name: public
+        required: true
+        schema:
+          $ref: '#/definitions/server.publicRequest'
+      responses: {}
+      summary: put-function-public
+      tags:
+      - Public links
   /api/functions/{name}/rollback:
     post:
       description: |-
@@ -586,6 +636,29 @@ paths:
       summary: remove-images
       tags:
       - Server
+  /api/publish:
+    get:
+      description: 'How public links are served: the provider, its settings, how it
+        is doing, and the dashboard''s link.'
+      responses: {}
+      summary: get-publish
+      tags:
+      - Public links
+    put:
+      description: |-
+        Saves how public links are served, then switches to it: the provider in use stops, and the new one
+        starts in the background. Bad settings are refused, and then nothing changes.
+      parameters:
+      - description: provider (off or domain), dashboardPublic, and the domain's settings
+        in: body
+        name: settings
+        required: true
+        schema:
+          $ref: '#/definitions/server.publishRequest'
+      responses: {}
+      summary: put-publish
+      tags:
+      - Public links
   /api/settings:
     get:
       description: Yōkify's own settings.

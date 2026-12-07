@@ -26,6 +26,7 @@ type route struct {
 	listen   string
 	target   atomic.Pointer[url.URL]
 	server   *http.Server
+	handler  http.Handler  // forwards to target and counts, for the listener and the gateway
 	requests *atomic.Int64 // the function's count, kept across its routes
 }
 
@@ -70,14 +71,15 @@ func (b *Builtin) Set(ctx context.Context, r Route) error {
 	forward := &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
 		pr.SetURL(rt.target.Load())
 		pr.SetXForwarded()
+		if viaHTTPS(pr.In.Context()) {
+			pr.Out.Header.Set("X-Forwarded-Proto", "https")
+		}
 	}}
-	rt.server = &http.Server{
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			rt.requests.Add(1)
-			forward.ServeHTTP(w, req)
-		}),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	rt.handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		rt.requests.Add(1)
+		forward.ServeHTTP(w, req)
+	})
+	rt.server = &http.Server{Handler: rt.handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := rt.server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("route %s: %v", r.Function, err)
@@ -100,6 +102,19 @@ func (b *Builtin) Remove(ctx context.Context, function string) error {
 		return nil
 	}
 	return rt.server.Shutdown(ctx)
+}
+
+// Handler is the function's route as a handler: it forwards to the container
+// serving the function now and counts the request, as the function's own
+// address does. false when the function isn't routed.
+func (b *Builtin) Handler(function string) (http.Handler, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rt := b.routes[function]
+	if rt == nil {
+		return nil, false
+	}
+	return rt.handler, true
 }
 
 // TakeRequests implements Counter. A removed function's last requests are

@@ -81,6 +81,9 @@ export interface SavedFunction {
 	};
 	live?: number; // the deployment running now
 	rollbackTo?: number[]; // the deployments Roll back can return to, newest first
+	public?: boolean; // whether it has a public link
+	publicUrl?: string; // the link, once the provider has one
+	publicError?: string; // why a public function's link doesn't work
 	requests24h?: number | null; // its requests in the last 24 hours, null when they aren't counted
 }
 

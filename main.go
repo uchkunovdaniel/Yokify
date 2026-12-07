@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -59,6 +60,7 @@ func main() {
 	router := proxy.NewBuiltin()
 	api := server.New(pm, db, router)
 	api.RestoreRoutes(ctx)
+	api.StartPublishing(ctx, filepath.Dir(dbPath))
 	go api.CountRequests(ctx)
 	srv := &http.Server{Addr: "127.0.0.1:8080", Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
@@ -70,6 +72,7 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+	api.StopPublishing(shutdownCtx)
 	_ = router.Close(shutdownCtx)
 	api.SaveRequests(shutdownCtx) // the requests counted since the last save
 }

@@ -32,3 +32,17 @@ type Counter interface {
 	// last call, leaving out those with none, and counts from zero again.
 	TakeRequests() map[string]int64
 }
+
+type httpsKey struct{}
+
+// WithHTTPS marks a request the visitor made over HTTPS before it reached
+// Yōkify, such as at a tunnel, so the container sees X-Forwarded-Proto: https.
+func WithHTTPS(ctx context.Context) context.Context {
+	return context.WithValue(ctx, httpsKey{}, true)
+}
+
+// viaHTTPS reports whether WithHTTPS marked ctx.
+func viaHTTPS(ctx context.Context) bool {
+	v, _ := ctx.Value(httpsKey{}).(bool)
+	return v
+}

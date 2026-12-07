@@ -6,6 +6,7 @@ export type Row = Pick<
 	'name' | 'status' | 'image' | 'address' | 'requests24h' | 'lastDeploy'
 > & {
 	id: string;
+	publicUrl: string | null;
 };
 
 export interface Container {
@@ -64,6 +65,7 @@ export function toRow(c: Container, saved?: SavedFunction | null): Row {
 		image: c.Image,
 		address: c.State === 'running' ? (address ? browserAddress(address) : own) : null,
 		requests24h: saved?.requests24h ?? null,
+		publicUrl: saved?.publicUrl ?? null,
 		lastDeploy: ago(c.Created),
 		id: c.Id
 	};

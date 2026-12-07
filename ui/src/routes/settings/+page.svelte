@@ -1,7 +1,10 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
@@ -13,6 +16,13 @@
 	import { invalidateAll, replaceState } from '$app/navigation';
 	import { disconnectGitHub, type GitHubState } from '#lib/github.js';
 	import { signOut } from '#lib/auth.js';
+	import {
+		getPublish,
+		savePublish,
+		statusText,
+		type ProviderName,
+		type PublishStatus
+	} from '#lib/publish.js';
 
 	// settings and error come from +page.ts (GET /api/settings).
 	let { data } = $props();
@@ -63,7 +73,81 @@
 		}
 	}
 
-	const sections = ['Account', 'Git', 'Rollback'];
+	const sections = ['Account', 'Git', 'Public', 'Rollback'];
+
+	// Public links. The form starts from what's saved and is the user's after that.
+	const savedPublish = untrack(() => data.publish);
+	let provider = $state<ProviderName>(savedPublish?.provider ?? 'off');
+	let pubDomain = $state(savedPublish?.domain?.domain ?? '');
+	let pubEmail = $state(savedPublish?.domain?.email ?? '');
+	let httpPort = $state(savedPublish?.domain?.httpPort ?? 80);
+	let httpsPort = $state(savedPublish?.domain?.httpsPort ?? 443);
+	let dashboardPublic = $state(savedPublish?.dashboardPublic ?? false);
+	let pubStatus = $state<PublishStatus | null>(savedPublish?.status ?? null);
+	let dashboardUrl = $state(savedPublish?.dashboardUrl ?? '');
+	let dashboardError = $state(savedPublish?.dashboardError ?? '');
+	let savingPublish = $state(false);
+	let publishProblem = $state('');
+
+	function showPublish(p: {
+		status: PublishStatus;
+		dashboardUrl?: string;
+		dashboardError?: string;
+	}) {
+		pubStatus = p.status;
+		dashboardUrl = p.dashboardUrl ?? '';
+		dashboardError = p.dashboardError ?? '';
+	}
+
+	// While the provider starts, ask how it's doing every second and a half.
+	$effect(() => {
+		if (pubStatus?.state !== 'starting') return;
+		const timer = setInterval(async () => {
+			try {
+				showPublish(await getPublish(fetch));
+			} catch {
+				// The next tick tries again.
+			}
+		}, 1500);
+		return () => clearInterval(timer);
+	});
+
+	async function savePublic(e: SubmitEvent) {
+		e.preventDefault();
+		savingPublish = true;
+		publishProblem = '';
+		try {
+			showPublish(
+				await savePublish(fetch, {
+					provider,
+					dashboardPublic,
+					domain:
+						provider === 'domain'
+							? {
+									domain: pubDomain,
+									email: pubEmail,
+									httpPort: Number(httpPort),
+									httpsPort: Number(httpsPort)
+								}
+							: undefined
+				})
+			);
+			toast('Saved public links');
+		} catch (err) {
+			publishProblem = (err as Error).message;
+		} finally {
+			savingPublish = false;
+		}
+	}
+
+	const providerChoices: { v: ProviderName; t: string; d: string }[] = [
+		{ v: 'off', t: 'Off', d: 'Functions are reached only on this machine.' },
+		{
+			v: 'domain',
+			t: 'Your own domain',
+			d: 'Yōkify answers on ports 80 and 443 and gets certificates from Let’s Encrypt.'
+		}
+	];
 
 	const rollbackChoices: { v: Rollback; t: string; d: string }[] = [
 		{
@@ -219,6 +303,113 @@
 				{/if}
 			</div>
 		</section>
+
+		<Separator />
+
+		<form id="public" class="flex flex-col gap-4" onsubmit={savePublic}>
+			<div>
+				<h2 class="type-heading">Public links</h2>
+				<p class="mt-1 text-muted-foreground">
+					Give functions an HTTPS link anyone can open. You switch each function on from its own
+					page.
+				</p>
+			</div>
+			<RadioGroup.Root bind:value={provider} class="grid gap-3 sm:grid-cols-2">
+				{#each providerChoices as o (o.v)}
+					<Label
+						for="provider-{o.v}"
+						class="flex cursor-pointer items-start gap-3 rounded-xl border p-4 has-[[data-state=checked]]:border-teal has-[[data-state=checked]]:bg-teal-tint"
+					>
+						<RadioGroup.Item value={o.v} id="provider-{o.v}" class="mt-0.5" />
+						<span class="flex flex-col gap-1">
+							<span class="font-medium">{o.t}</span>
+							<span class="font-normal text-muted-foreground">{o.d}</span>
+						</span>
+					</Label>
+				{/each}
+			</RadioGroup.Root>
+
+			{#if provider === 'domain'}
+				<div class="grid gap-4 sm:grid-cols-2">
+					<div class="flex flex-col gap-2 sm:col-span-2">
+						<Label for="pub-domain">Domain</Label>
+						<Input
+							id="pub-domain"
+							class="type-mono"
+							placeholder="apps.example.com"
+							bind:value={pubDomain}
+							autocapitalize="none"
+							spellcheck="false"
+						/>
+						<span class="type-label">
+							A function named web gets <span class="type-mono">
+								https://web.{pubDomain || 'apps.example.com'}
+							</span>.
+						</span>
+					</div>
+					<div class="flex flex-col gap-2 sm:col-span-2">
+						<Label for="pub-email">Email for Let’s Encrypt (optional)</Label>
+						<Input id="pub-email" type="email" bind:value={pubEmail} />
+					</div>
+					<div class="flex flex-col gap-2">
+						<Label for="pub-http">HTTP port</Label>
+						<Input id="pub-http" type="number" min="1" max="65535" bind:value={httpPort} />
+					</div>
+					<div class="flex flex-col gap-2">
+						<Label for="pub-https">HTTPS port</Label>
+						<Input id="pub-https" type="number" min="1" max="65535" bind:value={httpsPort} />
+					</div>
+				</div>
+				<ol class="flex list-decimal flex-col gap-1 pl-5 text-muted-foreground">
+					<li>
+						Add a DNS record <span class="type-mono">*.{pubDomain || 'apps.example.com'}</span> that points
+						to this machine.
+					</li>
+					<li>
+						Open ports 80 and 443 to it. If your router forwards them to other ports, enter those
+						above.
+					</li>
+				</ol>
+				<p class="type-label">Saving accepts Let’s Encrypt’s Subscriber Agreement.</p>
+			{/if}
+
+			<div class="flex items-start justify-between gap-6 border-t pt-4">
+				<div>
+					<Label for="dashboard-public">Publish the dashboard</Label>
+					<p class="mt-1 text-muted-foreground">
+						Reach this dashboard at its own link, behind sign-in. Connecting GitHub still works only
+						on this machine.
+					</p>
+					{#if dashboardPublic && dashboardUrl}
+						<a
+							href={dashboardUrl}
+							target="_blank"
+							rel="noreferrer"
+							class="type-mono text-teal underline-offset-4 hover:underline"
+						>
+							{dashboardUrl}
+						</a>
+					{/if}
+					{#if dashboardError}<p class="type-label text-destructive">{dashboardError}</p>{/if}
+				</div>
+				<Switch id="dashboard-public" bind:checked={dashboardPublic} />
+			</div>
+
+			{#if pubStatus}
+				<p class="flex items-center gap-2 text-muted-foreground" role="status">
+					<span
+						class="size-1.5 rounded-full {pubStatus.state === 'running'
+							? 'bg-teal'
+							: pubStatus.state === 'error'
+								? 'bg-destructive'
+								: 'bg-ink-3'}"
+					></span>
+					{statusText(pubStatus)}
+				</p>
+			{/if}
+			{#if publishProblem}<p role="alert" class="text-sm text-destructive">{publishProblem}</p>{/if}
+			<div><Button type="submit" disabled={savingPublish}>Save</Button></div>
+		</form>
 
 		<Separator />
 

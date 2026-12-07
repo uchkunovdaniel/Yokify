@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"Yokify/publish"
 	"Yokify/store"
 )
 
@@ -248,7 +249,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u store.Us
 func sessionCookieFor(r *http.Request, token string, expires time.Time) *http.Cookie {
 	return &http.Cookie{
 		Name: sessionCookie, Value: token, Path: "/", Expires: expires,
-		MaxAge: int(time.Until(expires).Seconds()), HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode,
+		MaxAge: int(time.Until(expires).Seconds()), HttpOnly: true, Secure: secureRequest(r), SameSite: http.SameSiteLaxMode,
 	}
 }
 
@@ -265,7 +266,7 @@ func (s *Server) Logout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
-		Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode})
+		Secure: secureRequest(r), SameSite: http.SameSiteLaxMode})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -276,6 +277,13 @@ func clientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// secureRequest reports whether the browser used HTTPS, here or at the
+// public-link provider in front of Yōkify.
+func secureRequest(r *http.Request) bool {
+	v, ok := publish.Visitor(r)
+	return r.TLS != nil || ok && v.HTTPS
 }
 
 // loginGuard counts wrong passwords by address and makes an address wait

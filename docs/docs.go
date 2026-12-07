@@ -447,6 +447,34 @@ const docTemplate = `{
                 "responses": {}
             }
         },
+        "/api/functions/{name}/public": {
+            "put": {
+                "description": "Gives a function a public link at \u003cname\u003e.\u003cbase\u003e, or takes it away. The name must be lowercase letters,\ndigits and hyphens, at most 63 characters, and not yokify, which is kept for the dashboard.",
+                "tags": [
+                    "Public links"
+                ],
+                "summary": "put-function-public",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "function name",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "public",
+                        "name": "public",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.publicRequest"
+                        }
+                    }
+                ],
+                "responses": {}
+            }
+        },
         "/api/functions/{name}/rollback": {
             "post": {
                 "description": "Deploys an earlier version of the function again, with its current settings: the deployment\nasked for, or else the newest one it can return to. The rollback setting decides which those are.\nThe swap is blue-green, so the running version keeps serving if the old one doesn't come up.",
@@ -655,6 +683,35 @@ const docTemplate = `{
                 "responses": {}
             }
         },
+        "/api/publish": {
+            "get": {
+                "description": "How public links are served: the provider, its settings, how it is doing, and the dashboard's link.",
+                "tags": [
+                    "Public links"
+                ],
+                "summary": "get-publish",
+                "responses": {}
+            },
+            "put": {
+                "description": "Saves how public links are served, then switches to it: the provider in use stops, and the new one\nstarts in the background. Bad settings are refused, and then nothing changes.",
+                "tags": [
+                    "Public links"
+                ],
+                "summary": "put-publish",
+                "parameters": [
+                    {
+                        "description": "provider (off or domain), dashboardPublic, and the domain's settings",
+                        "name": "settings",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.publishRequest"
+                        }
+                    }
+                ],
+                "responses": {}
+            }
+        },
         "/api/settings": {
             "get": {
                 "description": "Yōkify's own settings.",
@@ -739,6 +796,27 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "domain.Settings": {
+            "type": "object",
+            "properties": {
+                "domain": {
+                    "description": "the base, such as apps.example.com",
+                    "type": "string"
+                },
+                "email": {
+                    "description": "for Let's Encrypt's notices",
+                    "type": "string"
+                },
+                "httpPort": {
+                    "description": "where Yōkify listens for HTTP; 80 when 0",
+                    "type": "integer"
+                },
+                "httpsPort": {
+                    "description": "where Yōkify listens for HTTPS; 443 when 0",
+                    "type": "integer"
+                }
+            }
+        },
         "podman.PortMapping": {
             "type": "object",
             "properties": {
@@ -860,6 +938,28 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "server.publicRequest": {
+            "type": "object",
+            "properties": {
+                "public": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "server.publishRequest": {
+            "type": "object",
+            "properties": {
+                "dashboardPublic": {
+                    "type": "boolean"
+                },
+                "domain": {
+                    "$ref": "#/definitions/domain.Settings"
+                },
+                "provider": {
+                    "type": "string"
                 }
             }
         },

@@ -13,6 +13,7 @@ import (
 	"Yokify/github"
 	"Yokify/podman"
 	"Yokify/proxy"
+	"Yokify/publish"
 	"Yokify/store"
 
 	_ "Yokify/docs" // Add swagger docs
@@ -55,9 +56,10 @@ type Server struct {
 	gh     *github.Client // talks to GitHub as the app Yōkify created
 	states sync.Map       // connect-flow state → when it was issued
 
-	readyTimeout time.Duration // how long a new version has to answer before a deploy fails
-	running      sync.Map      // deployment ID → runningDeploy, for the deploys still running
-	logins       loginGuard    // wrong passwords by address
+	readyTimeout time.Duration    // how long a new version has to answer before a deploy fails
+	running      sync.Map         // deployment ID → runningDeploy, for the deploys still running
+	logins       loginGuard       // wrong passwords by address
+	links        *publish.Manager // public links; nil until StartPublishing
 }
 
 // New creates a new server instance with the given runtime, database and router.
@@ -244,6 +246,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/functions/{name}/env/{key}", s.GetVariable)
 	mux.HandleFunc("PUT /api/functions/{name}/env", s.PutVariables)
 	mux.HandleFunc("PUT /api/functions/{name}/plan", s.PutPlan)
+	mux.HandleFunc("PUT /api/functions/{name}/public", s.PutFunctionPublic)
+	mux.HandleFunc("GET /api/publish", s.GetPublish)
+	mux.HandleFunc("PUT /api/publish", s.PutPublish)
 	mux.HandleFunc("POST /api/functions/{name}/rollback", s.RollbackFunction)
 	mux.HandleFunc("GET /api/settings", s.GetSettings)
 	mux.HandleFunc("PUT /api/settings", s.SaveSettings)

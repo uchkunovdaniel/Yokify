@@ -13,6 +13,7 @@ type Function struct {
 	Name     string
 	Source   string // image, folder or git
 	Settings string // JSON, what the last deploy used
+	Public   bool   // whether it has a public link
 }
 
 // SaveFunction returns the ID of the function with this name, creating it on
@@ -33,7 +34,7 @@ func (s *Store) SaveFunction(ctx context.Context, name, source, settings string)
 
 // ListFunctions returns every function, by name.
 func (s *Store) ListFunctions(ctx context.Context) ([]Function, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, source, settings FROM functions ORDER BY name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, source, settings, public FROM functions ORDER BY name`)
 	if err != nil {
 		return nil, fmt.Errorf("list functions: %w", err)
 	}
@@ -42,7 +43,7 @@ func (s *Store) ListFunctions(ctx context.Context) ([]Function, error) {
 	var list []Function
 	for rows.Next() {
 		var f Function
-		if err := rows.Scan(&f.ID, &f.Name, &f.Source, &f.Settings); err != nil {
+		if err := rows.Scan(&f.ID, &f.Name, &f.Source, &f.Settings, &f.Public); err != nil {
 			return nil, fmt.Errorf("list functions: %w", err)
 		}
 		list = append(list, f)
@@ -78,8 +79,8 @@ func (s *Store) DeleteFunction(ctx context.Context, name string) (int64, error) 
 func (s *Store) GetFunction(ctx context.Context, name string) (Function, error) {
 	var f Function
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, source, settings FROM functions WHERE name = ?`, name).
-		Scan(&f.ID, &f.Name, &f.Source, &f.Settings)
+		`SELECT id, name, source, settings, public FROM functions WHERE name = ?`, name).
+		Scan(&f.ID, &f.Name, &f.Source, &f.Settings, &f.Public)
 	if errors.Is(err, sql.ErrNoRows) {
 		return f, ErrNotFound
 	}
@@ -87,4 +88,42 @@ func (s *Store) GetFunction(ctx context.Context, name string) (Function, error) 
 		return f, fmt.Errorf("get function %s: %w", name, err)
 	}
 	return f, nil
+}
+
+// SetFunctionPublic gives the function a public link, or takes it away.
+// ErrNotFound if there is no such function.
+func (s *Store) SetFunctionPublic(ctx context.Context, name string, public bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE functions SET public = ? WHERE name = ?`, public, name)
+	if err != nil {
+		return fmt.Errorf("set function %s public: %w", name, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("set function %s public: %w", name, err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// PublicFunctions returns the names of the functions with a public link, in order.
+func (s *Store) PublicFunctions(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name FROM functions WHERE public = 1 ORDER BY name`)
+	if err != nil {
+		return nil, fmt.Errorf("list public functions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, fmt.Errorf("list public functions: %w", err)
+		}
+		names = append(names, n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list public functions: %w", err)
+	}
+	return names, nil
 }
