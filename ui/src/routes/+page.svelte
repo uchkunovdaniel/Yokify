@@ -8,6 +8,7 @@
 	import { Kbd } from '#lib/components/ui/kbd/index.js';
 	import PageHeader from '#lib/components/page-header.svelte';
 	import StatusDot from '#lib/components/status-dot.svelte';
+	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import logo from '#lib/assets/yokify.svg';
 
 	// rows and error come from +page.ts (GET /api/containers).
@@ -122,6 +123,18 @@
 									</a>
 								{:else}
 									<span class="text-ink-3">—</span>
+								{/if}
+								{#if f.publicUrl}
+									<a
+										href={f.publicUrl}
+										target="_blank"
+										rel="noreferrer"
+										title={f.publicUrl}
+										aria-label="Public link: {f.publicUrl}"
+										class="ml-2 inline-flex align-middle text-teal"
+									>
+										<GlobeIcon class="size-3.5" />
+									</a>
 								{/if}
 							</Table.Cell>
 							<Table.Cell class="hidden text-right @3xl:table-cell">

@@ -1,10 +1,12 @@
 import { api } from '#lib/api.js';
 import { toRow, type Container } from '#lib/containers.js';
+import { getPublish, type PublishSettings } from '#lib/publish.js';
 import { toDeployment, type ApiDeployment, type SavedFunction } from '#lib/deployments.js';
 
 export const load = async ({ fetch, params, depends }) => {
 	depends('app:containers');
 	try {
+		const publish = getPublish(fetch).catch((): PublishSettings | null => null);
 		const list = (await api<Container[] | null>(fetch, '/containers')) ?? [];
 		const c = list.find((c) => c.Names?.includes(params.name) || c.Id.startsWith(params.name));
 		const name = c ? toRow(c).name : null;
@@ -14,10 +16,11 @@ export const load = async ({ fetch, params, depends }) => {
 			fn,
 			history: name ? await history(fetch, name) : [],
 			saved: last,
+			publish: await publish,
 			error: null as string | null
 		};
 	} catch (e) {
-		return { fn: null, history: [], saved: null, error: (e as Error).message };
+		return { fn: null, history: [], saved: null, publish: null, error: (e as Error).message };
 	}
 };
 

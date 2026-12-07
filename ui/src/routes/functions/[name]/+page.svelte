@@ -21,6 +21,8 @@
 	import { goto, invalidate } from '$app/navigation';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 
+	import CopyIcon from '@lucide/svelte/icons/copy';
+	import { publicNameProblem, setPublic } from '#lib/publish.js';
 	import { api } from '#lib/api.js';
 	import { buildFolder, folderForm, streamBuild } from '#lib/folder.js';
 	import { envProblem, fromSettings, toApiEnv, type EnvRow } from '#lib/env.js';
@@ -121,6 +123,48 @@
 		} finally {
 			deploying = false;
 		}
+	}
+
+	const pub = $derived({
+		on: data.saved?.public ?? false,
+		url: data.saved?.publicUrl ?? '',
+		error: data.saved?.publicError ?? ''
+	});
+	// The switch's own position: it follows the saved flag, and goes back when
+	// a change fails.
+	let publicOn = $derived(pub.on);
+	let switchingPublic = $state(false);
+
+	// Why the Public switch can't be used, or '' when it can.
+	const publicBlocked = $derived.by(() => {
+		if (!fn || !data.saved) return 'Yōkify has no record of deploying this function.';
+		if (!pub.on) {
+			const problem = publicNameProblem(fn.name);
+			if (problem) return problem;
+			if ((data.publish?.provider ?? 'off') === 'off')
+				return 'Choose how public links are served in Settings first.';
+		}
+		return '';
+	});
+
+	async function togglePublic(next: boolean) {
+		if (!fn) return;
+		switchingPublic = true;
+		try {
+			await setPublic(fetch, fn.name, next);
+			await invalidate('app:containers');
+			toast(next ? `${fn.name} has a public link` : `${fn.name} is private again`);
+		} catch (e) {
+			publicOn = !next;
+			toast.error((e as Error).message);
+		} finally {
+			switchingPublic = false;
+		}
+	}
+
+	async function copyLink() {
+		await navigator.clipboard.writeText(pub.url);
+		toast('Copied the link');
 	}
 
 	let removing = $state(false);
@@ -358,11 +402,56 @@
 								{fn.address}
 							</a>{:else}—{/if}
 					</dd>
+					<dt class="text-muted-foreground">Public link</dt>
+					<dd class="type-mono">
+						{#if pub.on && pub.url}<a
+								target="_blank"
+								rel="noreferrer"
+								href={pub.url}
+								class="text-teal underline-offset-4 hover:underline"
+							>
+								{pub.url}
+							</a>{:else}—{/if}
+					</dd>
 					<dt class="text-muted-foreground">Requests · 24 h</dt>
 					<dd class="tabular">{fn.requests24h?.toLocaleString('en-US') ?? '—'}</dd>
 					<dt class="text-muted-foreground">Engine</dt>
 					<dd>Podman</dd>
 				</dl>
+
+				<Separator class="my-3" />
+
+				<div class="flex items-start justify-between gap-6">
+					<div>
+						<Label for="public" class="type-heading">Public</Label>
+						<p class="mt-1 max-w-[52ch] text-muted-foreground">
+							Anyone with the link can open this function over HTTPS.
+						</p>
+						{#if pub.on && pub.url}
+							<div class="mt-2 flex items-center gap-2">
+								<span class="type-mono">{pub.url}</span>
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									aria-label="Copy the link"
+									onclick={copyLink}
+								>
+									<CopyIcon />
+								</Button>
+							</div>
+						{/if}
+						{#if pub.on && pub.error}
+							<p class="type-label mt-1 text-destructive">{pub.error}</p>
+						{/if}
+						{#if publicBlocked}<p class="type-label mt-1">{publicBlocked}</p>{/if}
+					</div>
+					<Switch
+						id="public"
+						bind:checked={publicOn}
+						onCheckedChange={togglePublic}
+						disabled={!!publicBlocked || switchingPublic}
+					/>
+				</div>
 
 				<Separator class="my-3" />
 
