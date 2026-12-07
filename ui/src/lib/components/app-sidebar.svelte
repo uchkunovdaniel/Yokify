@@ -9,7 +9,6 @@
 	const nav = [
 		{ title: 'Functions', href: '/' },
 		{ title: 'Deployments', href: '/deployments' },
-		{ title: 'Logs', href: '/logs' },
 		{ title: 'Settings', href: '/settings' }
 	];
 

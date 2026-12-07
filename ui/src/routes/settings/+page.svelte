@@ -151,10 +151,6 @@
 	<div class="flex max-w-2xl min-w-0 flex-1 flex-col gap-8">
 		<section id="account" class="flex flex-col gap-2">
 			<h2 class="type-heading">Account</h2>
-			<p class="mb-2 text-muted-foreground">
-				The one account that signs in to this Yōkify. Its password is stored only as an Argon2id
-				hash.
-			</p>
 			<div class="flex flex-wrap items-center gap-3 border-t py-3">
 				<div class="min-w-40 flex-1">
 					<div class="font-medium">{username}</div>
