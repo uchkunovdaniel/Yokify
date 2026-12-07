@@ -30,8 +30,15 @@ type Reporter interface {
 
 // Link is a name's public address, or why it has none.
 type Link struct {
-	URL   string `json:"url,omitempty"`
-	Error string `json:"error,omitempty"`
+	URL     string `json:"url,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Pending bool   `json:"pending,omitempty"` // on its way, such as a device still joining
+}
+
+// Linker is a provider whose links settle after Sync returns, such as one
+// whose devices take a while to join. Manager.Link asks it each time.
+type Linker interface {
+	Link(name string) (Link, bool)
 }
 
 // Config is how public links are served.
@@ -64,6 +71,7 @@ type Manager struct {
 	gw           *Gateway
 	factory      Factory
 	startTimeout time.Duration
+	stopTimeout  time.Duration // how long a provider being switched away from has to stop
 
 	applying sync.Mutex // one Apply or Close at a time
 	syncing  sync.Mutex // one provider Sync at a time, so the newest names win; Apply and Close hold it to stop a provider
@@ -75,11 +83,13 @@ type Manager struct {
 	names  []string // the public functions
 	dash   bool
 	links  map[string]Link
+
+	startCancel context.CancelFunc // ends the Start in progress, if any
 }
 
 // NewManager returns a manager with public links off.
 func NewManager(gw *Gateway, f Factory) *Manager {
-	return &Manager{gw: gw, factory: f, startTimeout: 2 * time.Minute,
+	return &Manager{gw: gw, factory: f, startTimeout: 2 * time.Minute, stopTimeout: 30 * time.Second,
 		status: Status{State: StateOff}, links: map[string]Link{}}
 }
 
@@ -96,36 +106,39 @@ func (m *Manager) Apply(ctx context.Context, cfg Config, names []string) error {
 	m.syncing.Lock() // so no Sync reaches the old provider once it is stopped
 	defer m.syncing.Unlock()
 	m.mu.Lock()
-	old := m.p
+	old, cancelOld := m.p, m.startCancel
 	m.gen++
 	gen := m.gen
 	m.p, m.names, m.dash, m.links = p, slices.Clone(names), cfg.Dashboard, map[string]Link{}
-	m.status = Status{State: StateOff}
+	m.status, m.startCancel = Status{State: StateOff}, nil
+	var startCtx context.Context
 	if p != nil {
 		m.status = Status{State: StateStarting}
+		startCtx, m.startCancel = context.WithTimeout(context.Background(), m.startTimeout)
 	}
+	cancelStart := m.startCancel
 	m.gw.SetNames(m.allNames())
 	m.mu.Unlock()
+	if cancelOld != nil {
+		cancelOld()
+	}
 	if old != nil {
-		if err := old.Stop(ctx); err != nil {
-			log.Printf("public links: stop: %v", err)
-		}
+		m.stop(ctx, old)
 	}
 	if p != nil {
-		go m.start(gen, p)
+		go m.start(startCtx, cancelStart, gen, p)
 	}
 	return nil
 }
 
 // start starts p, and syncs it if it is still the one in use.
-func (m *Manager) start(gen int, p Provider) {
-	ctx, cancel := context.WithTimeout(context.Background(), m.startTimeout)
+func (m *Manager) start(ctx context.Context, cancel context.CancelFunc, gen int, p Provider) {
 	defer cancel()
 	err := p.Start(ctx, m.gw)
 	m.mu.Lock()
 	if gen != m.gen {
 		m.mu.Unlock()
-		_ = p.Stop(context.WithoutCancel(ctx)) // switched away while it started
+		m.stop(context.Background(), p) // switched away while it started
 		return
 	}
 	if err != nil {
@@ -136,6 +149,15 @@ func (m *Manager) start(gen int, p Provider) {
 	m.status = Status{State: StateRunning}
 	m.mu.Unlock()
 	m.syncProvider(ctx, gen, p)
+}
+
+// stop stops p, giving it stopTimeout at most, even when ctx ends sooner.
+func (m *Manager) stop(ctx context.Context, p Provider) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.stopTimeout)
+	defer cancel()
+	if err := p.Stop(ctx); err != nil {
+		log.Printf("public links: stop: %v", err)
+	}
 }
 
 // Sync makes exactly names, the public functions, reachable.
@@ -194,6 +216,11 @@ func (m *Manager) Link(name string) (Link, bool) {
 	if !ok {
 		return Link{}, false
 	}
+	if lk, isLinker := p.(Linker); isLinker {
+		if live, ok := lk.Link(name); ok {
+			l = live
+		}
+	}
 	if r, isReporter := p.(Reporter); isReporter {
 		if problem := r.Problem(name); problem != "" {
 			l.Error = problem
@@ -209,11 +236,14 @@ func (m *Manager) Close(ctx context.Context) error {
 	m.syncing.Lock()
 	defer m.syncing.Unlock()
 	m.mu.Lock()
-	p := m.p
+	p, cancelStart := m.p, m.startCancel
 	m.gen++
-	m.p, m.links, m.status = nil, map[string]Link{}, Status{State: StateOff}
+	m.p, m.links, m.status, m.startCancel = nil, map[string]Link{}, Status{State: StateOff}, nil
 	m.gw.SetNames(nil)
 	m.mu.Unlock()
+	if cancelStart != nil {
+		cancelStart()
+	}
 	if p == nil {
 		return nil
 	}
