@@ -165,6 +165,9 @@ type functionResponse struct {
 	// The requests it got in the last 24 hours, null when the router
 	// doesn't count them.
 	Requests24h *int64 `json:"requests24h"`
+	Public      bool   `json:"public"`                // whether it has a public link
+	PublicURL   string `json:"publicUrl,omitempty"`   // its link, when it has one
+	PublicError string `json:"publicError,omitempty"` // why a public function has no working link
 
 	// Where the function stands for a rollback. Only GET
 	// /api/functions/{name} fills these in.
@@ -183,8 +186,10 @@ func (s *Server) GetFunctions(w http.ResponseWriter, r *http.Request) {
 	requests := s.requests24h(r.Context())
 	functions := make([]functionResponse, 0, len(list))
 	for _, fn := range list {
-		functions = append(functions, functionResponse{Name: fn.Name, Source: fn.Source,
-			Settings: redactJSON(fn.Settings), Requests24h: requestsOf(requests, fn.Name)})
+		f := functionResponse{Name: fn.Name, Source: fn.Source, Settings: redactJSON(fn.Settings),
+			Requests24h: requestsOf(requests, fn.Name), Public: fn.Public}
+		f.PublicURL, f.PublicError = s.publicLink(fn.Name, fn.Public)
+		functions = append(functions, f)
 	}
 	writeJSON(w, functions, err)
 }
@@ -208,6 +213,8 @@ func (s *Server) GetFunction(w http.ResponseWriter, r *http.Request) {
 	}
 	response := functionResponse{Name: fn.Name, Source: fn.Source, Settings: redactJSON(fn.Settings),
 		Requests24h: requestsOf(s.requests24h(r.Context()), fn.Name)}
+	response.Public = fn.Public
+	response.PublicURL, response.PublicError = s.publicLink(fn.Name, fn.Public)
 	if choice, err := s.rollbackChoice(r.Context(), fn.Name); err != nil {
 		log.Printf("rollback choice of %s: %v", fn.Name, err)
 	} else {

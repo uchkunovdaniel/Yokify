@@ -56,6 +56,7 @@ func (s *Server) RemoveFunction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.syncPublic(ctx)
 	writeJSON(w, removeResponse{Deployments: deployments, Images: removed}, nil)
 }
 
