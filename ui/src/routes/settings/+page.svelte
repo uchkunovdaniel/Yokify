@@ -8,6 +8,7 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
+	import * as Select from '#lib/components/ui/select/index.js';
 	import PageHeader from '#lib/components/page-header.svelte';
 	import ThemeSwitcher from '#lib/components/theme-switcher.svelte';
 	import { page } from '$app/state';
@@ -18,10 +19,12 @@
 	import { signOut } from '#lib/auth.js';
 	import {
 		getPublish,
+		listZones,
 		savePublish,
 		statusText,
 		type ProviderName,
-		type PublishStatus
+		type PublishStatus,
+		type Zone
 	} from '#lib/publish.js';
 
 	// settings and error come from +page.ts (GET /api/settings).
@@ -89,6 +92,32 @@
 	let dashboardPending = $state(savedPublish?.dashboardPending ?? false);
 	let authKey = $state(''); // only ever typed in; the saved key never comes back
 	let hasAuthKey = $state(savedPublish?.tailscale?.hasAuthKey ?? false);
+	let cfToken = $state(''); // only ever typed in; the saved token never comes back
+	let cfHasToken = $state(savedPublish?.cloudflare?.hasToken ?? false);
+	const savedZone = savedPublish?.cloudflare;
+	let zones = $state<Zone[]>(
+		savedZone?.zoneId
+			? [{ id: savedZone.zoneId, name: savedZone.zone ?? '', accountId: savedZone.accountId ?? '' }]
+			: []
+	);
+	let zoneId = $state(savedZone?.zoneId ?? '');
+	let findingZones = $state(false);
+	const zone = $derived(zones.find((z) => z.id === zoneId));
+
+	async function findZones() {
+		findingZones = true;
+		publishProblem = '';
+		try {
+			zones = await listZones(fetch, cfToken);
+			if (!zones.some((z) => z.id === zoneId)) zoneId = zones[0]?.id ?? '';
+			if (!zones.length)
+				publishProblem = 'The token sees no domains. Give it Zone · Zone · Read for your domain.';
+		} catch (err) {
+			publishProblem = (err as Error).message;
+		} finally {
+			findingZones = false;
+		}
+	}
 	let savingPublish = $state(false);
 	let publishProblem = $state('');
 
@@ -98,12 +127,14 @@
 		dashboardError?: string;
 		dashboardPending?: boolean;
 		tailscale?: { hasAuthKey: boolean };
+		cloudflare?: { hasToken: boolean };
 	}) {
 		pubStatus = p.status;
 		dashboardUrl = p.dashboardUrl ?? '';
 		dashboardError = p.dashboardError ?? '';
 		dashboardPending = p.dashboardPending ?? false;
 		hasAuthKey = p.tailscale?.hasAuthKey ?? false;
+		cfHasToken = p.cloudflare?.hasToken ?? false;
 	}
 
 	// While the provider starts, or the dashboard's link is on its way, ask
@@ -138,10 +169,20 @@
 									httpsPort: Number(httpsPort)
 								}
 							: undefined,
+					cloudflare:
+						provider === 'cloudflare'
+							? {
+									token: cfToken || undefined,
+									accountId: zone?.accountId ?? '',
+									zoneId: zone?.id ?? '',
+									zone: zone?.name ?? ''
+								}
+							: undefined,
 					tailscale: provider === 'tailscale' && authKey ? { authKey } : undefined
 				})
 			);
 			authKey = '';
+			cfToken = '';
 			toast('Saved public links');
 		} catch (err) {
 			publishProblem = (err as Error).message;
@@ -156,6 +197,11 @@
 			v: 'domain',
 			t: 'Your own domain',
 			d: 'Yōkify answers on ports 80 and 443 and gets certificates from Let’s Encrypt.'
+		},
+		{
+			v: 'cloudflare',
+			t: 'Cloudflare Tunnel',
+			d: 'A domain on Cloudflare, with no ports to open. Cloudflare sees the traffic.'
 		},
 		{
 			v: 'tailscale',
@@ -329,7 +375,7 @@
 					page.
 				</p>
 			</div>
-			<RadioGroup.Root bind:value={provider} class="grid gap-3 sm:grid-cols-3">
+			<RadioGroup.Root bind:value={provider} class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
 				{#each providerChoices as o (o.v)}
 					<Label
 						for="provider-{o.v}"
@@ -386,6 +432,67 @@
 					</li>
 				</ol>
 				<p class="type-label">Saving accepts Let’s Encrypt’s Subscriber Agreement.</p>
+			{/if}
+			{#if provider === 'cloudflare'}
+				<div class="flex flex-col gap-2">
+					<Label for="pub-cftoken">API token</Label>
+					<div class="flex flex-col gap-2 sm:flex-row">
+						<Input
+							id="pub-cftoken"
+							type="password"
+							class="type-mono"
+							autocomplete="off"
+							placeholder={cfHasToken
+								? 'Saved. Enter a new token to replace it.'
+								: 'Cloudflare API token'}
+							bind:value={cfToken}
+						/>
+						<Button
+							type="button"
+							variant="outline"
+							disabled={findingZones || (!cfToken && !cfHasToken)}
+							onclick={findZones}
+						>
+							Find domains
+						</Button>
+					</div>
+					<span class="type-label">
+						Create it in Cloudflare under My Profile › API Tokens, with Account · Cloudflare Tunnel
+						· Edit, Zone · DNS · Edit and Zone · Zone · Read.
+					</span>
+				</div>
+				{#if zones.length}
+					<div class="flex flex-col gap-2">
+						<Label for="pub-zone">Domain</Label>
+						<Select.Root type="single" bind:value={zoneId}>
+							<Select.Trigger id="pub-zone" class="w-full sm:w-72">
+								{zone?.name ?? 'Choose a domain'}
+							</Select.Trigger>
+							<Select.Content>
+								{#each zones as z (z.id)}
+									<Select.Item value={z.id}>{z.name}</Select.Item>
+								{/each}
+							</Select.Content>
+						</Select.Root>
+						<span class="type-label">
+							A function named web gets
+							<span class="type-mono">https://web.{zone?.name ?? 'example.com'}</span>.
+						</span>
+					</div>
+				{/if}
+				<ol class="flex list-decimal flex-col gap-1 pl-5 text-muted-foreground">
+					<li>
+						Yōkify makes a tunnel and runs it in a container, <span class="type-mono">
+							yokify-cloudflared
+						</span>. No ports are opened.
+					</li>
+					<li>
+						Each public function gets a DNS record marked “Managed by Yōkify”. Records you made are
+						never changed: a function whose name is taken says so.
+					</li>
+					<li>Choosing another way to serve links deletes the tunnel and Yōkify’s records.</li>
+				</ol>
+				<p class="type-label">Cloudflare decrypts the traffic on its way to Yōkify.</p>
 			{/if}
 			{#if provider === 'tailscale'}
 				<div class="flex flex-col gap-2">
