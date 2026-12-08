@@ -26,10 +26,13 @@ type PortMapping struct {
 
 // CreateContainerOptions configures a new container. Every field is optional.
 type CreateContainerOptions struct {
-	Name  string            // "" = Podman generates one
-	Ports []PortMapping     // published ports
-	Env   map[string]string // environment variables
-	Start bool              // start the container after creating it
+	Name        string            // "" = Podman generates one
+	Ports       []PortMapping     // published ports
+	Env         map[string]string // environment variables
+	Command     []string          // replaces the image's command, after its entrypoint; nil keeps it
+	HostNetwork bool              // share the host's network, so 127.0.0.1 is the host's own
+	Restart     string            // restart policy, such as "always"; "" = never
+	Start       bool              // start the container after creating it
 }
 
 // GetContainers includes both running and stopped containers.
@@ -99,24 +102,12 @@ func (connection *Connection) RestartContainer(ctx context.Context, container st
 func (connection *Connection) CreateContainerFromImage(ctx context.Context, image string,
 	options CreateContainerOptions,
 ) (types.ContainerCreateResponse, error) {
+	spec, err := containerSpec(image, options)
+	if err != nil {
+		return types.ContainerCreateResponse{}, err
+	}
 	ctx, done := connection.call(ctx)
 	defer done()
-
-	spec := specgen.NewSpecGenerator(image, false)
-	spec.Name = options.Name
-	spec.Env = options.Env
-	spec.Init = new(true)
-	for _, p := range options.Ports {
-		if p.ContainerPort == 0 {
-			return types.ContainerCreateResponse{}, fmt.Errorf("port mapping %+v: container port is required", p)
-		}
-		spec.PortMappings = append(spec.PortMappings, nettypes.PortMapping{
-			HostIP:        p.HostIP,
-			HostPort:      p.HostPort,
-			ContainerPort: p.ContainerPort,
-			Protocol:      p.Protocol,
-		})
-	}
 
 	resp, err := containers.CreateWithSpec(ctx, spec, nil)
 	if err != nil {
@@ -128,6 +119,31 @@ func (connection *Connection) CreateContainerFromImage(ctx context.Context, imag
 		}
 	}
 	return resp, nil
+}
+
+// containerSpec is the container options ask for, made from image.
+func containerSpec(image string, options CreateContainerOptions) (*specgen.SpecGenerator, error) {
+	spec := specgen.NewSpecGenerator(image, false)
+	spec.Name = options.Name
+	spec.Env = options.Env
+	spec.Init = new(true)
+	spec.Command = options.Command
+	spec.RestartPolicy = options.Restart
+	if options.HostNetwork {
+		spec.NetNS = specgen.Namespace{NSMode: specgen.Host}
+	}
+	for _, p := range options.Ports {
+		if p.ContainerPort == 0 {
+			return nil, fmt.Errorf("port mapping %+v: container port is required", p)
+		}
+		spec.PortMappings = append(spec.PortMappings, nettypes.PortMapping{
+			HostIP:        p.HostIP,
+			HostPort:      p.HostPort,
+			ContainerPort: p.ContainerPort,
+			Protocol:      p.Protocol,
+		})
+	}
+	return spec, nil
 }
 
 // CreateContainerFromFile creates a new container from a Dockerfile/Containerfile.
