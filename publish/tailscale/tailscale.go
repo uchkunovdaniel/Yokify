@@ -31,6 +31,9 @@ type Device interface {
 	// Funnel listens on port 443 for visitors from the internet. Each
 	// connection's RemoteAddr is the visitor's address.
 	Funnel() (net.Listener, error)
+	// Ready waits until visitors can reach host: its certificate is ready, so
+	// the first visitor doesn't wait for it, and public DNS knows the name.
+	Ready(ctx context.Context, host string) error
 	// Logout takes the device off the tailnet for good.
 	Logout(ctx context.Context) error
 	// Close disconnects the device. It keeps its state for next time.
@@ -40,8 +43,13 @@ type Device interface {
 // Joiner makes the device for a name, keeping its state in dir.
 type Joiner func(name, dir, authKey string) Device
 
-// joinTimeout is how long a device has to join the tailnet and listen.
-const joinTimeout = 2 * time.Minute
+const (
+	// joinTimeout is how long a device has to join the tailnet and listen.
+	joinTimeout = 2 * time.Minute
+	// readyTimeout is how long a link stays pending while the name reaches
+	// public DNS. It is shown anyway after that.
+	readyTimeout = 10 * time.Minute
+)
 
 // Provider gives each public name its own device.
 type Provider struct {
@@ -61,8 +69,8 @@ type Provider struct {
 
 type device struct {
 	dev     Device
-	cancel  context.CancelFunc // ends the join
-	done    chan struct{}      // closed once the join has finished, either way
+	cancel  context.CancelFunc // ends the join and the wait for it to be ready
+	done    chan struct{}      // closed once the join and that wait have finished, either way
 	started bool               // Up was called, so Close may be
 	joined  bool               // Up succeeded, so Logout may be
 	link    publish.Link
@@ -157,7 +165,7 @@ func (p *Provider) left(name string, done chan struct{}) {
 // startDevice makes name's device and joins it in the background. The caller
 // holds mu.
 func (p *Provider) startDevice(name string) *device {
-	ctx, cancel := context.WithTimeout(p.life, joinTimeout)
+	ctx, cancel := context.WithCancel(p.life)
 	d := &device{
 		dev:    p.join(name, p.stateDir(name), p.settings.AuthKey),
 		cancel: cancel,
@@ -174,7 +182,7 @@ func (p *Provider) stateDir(name string) string {
 }
 
 // run waits for name's old device to leave, if it is leaving, then joins d to
-// the tailnet and serves name on Funnel.
+// the tailnet, serves name on Funnel, and shows the link once it works.
 func (p *Provider) run(ctx context.Context, name string, d *device, after <-chan struct{}) {
 	defer close(d.done)
 	defer d.cancel()
@@ -188,11 +196,21 @@ func (p *Provider) run(ctx context.Context, name string, d *device, after <-chan
 	p.mu.Lock()
 	d.started = true
 	p.mu.Unlock()
-	host, err := d.dev.Up(ctx)
+	joinCtx, cancel := context.WithTimeout(ctx, joinTimeout)
+	host, err := d.dev.Up(joinCtx)
 	var ln net.Listener
 	if err == nil {
 		ln, err = d.dev.Funnel()
 	}
+	cancel()
+	if p.joined(ctx, name, d, host, ln, err) {
+		p.waitReady(ctx, name, d, host)
+	}
+}
+
+// joined records how d's join went, and serves name on ln if it worked. It
+// reports whether d is serving.
+func (p *Provider) joined(ctx context.Context, name string, d *device, host string, ln net.Listener, err error) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	d.joined = err == nil || host != ""
@@ -201,13 +219,31 @@ func (p *Provider) run(ctx context.Context, name string, d *device, after <-chan
 		if ln != nil {
 			_ = ln.Close()
 		}
+		return false
 	case err != nil:
 		d.link = publish.Link{Error: "Tailscale: " + err.Error()}
-	default:
-		d.server = &http.Server{Handler: p.handler(name), ReadHeaderTimeout: 10 * time.Second}
-		d.link = publish.Link{URL: "https://" + host}
-		go serve(d.server, ln)
+		return false
 	}
+	d.server = &http.Server{Handler: p.handler(name), ReadHeaderTimeout: 10 * time.Second}
+	go serve(d.server, ln)
+	return true
+}
+
+// waitReady keeps d's link pending until visitors can reach host, for
+// readyTimeout at most, then shows it.
+func (p *Provider) waitReady(ctx context.Context, name string, d *device, host string) {
+	readyCtx, cancel := context.WithTimeout(ctx, readyTimeout)
+	defer cancel()
+	err := d.dev.Ready(readyCtx, host)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if ctx.Err() != nil {
+		return // left, or stopped, while waiting
+	}
+	if err != nil {
+		log.Printf("public links: %s may not open yet: %v", name, err)
+	}
+	d.link = publish.Link{URL: "https://" + host}
 }
 
 // handler sends the device's visitors to the gateway as name.

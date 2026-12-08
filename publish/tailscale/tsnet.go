@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"strings"
+	"time"
 
 	"tailscale.com/ipn"
 	"tailscale.com/logtail"
@@ -74,6 +76,47 @@ func (d *tsnetDevice) Funnel() (net.Listener, error) {
 		return nil, err
 	}
 	return visitorListener{ln}, nil
+}
+
+// Ready fetches host's certificate, so the first visitor doesn't wait for
+// it, then waits until public DNS knows host.
+func (d *tsnetDevice) Ready(ctx context.Context, host string) error {
+	lc, err := d.s.LocalClient()
+	if err != nil {
+		return err
+	}
+	if _, _, err := lc.CertPair(ctx, host); err != nil {
+		return fmt.Errorf("get the certificate: %w", err)
+	}
+	return waitForDNS(ctx, host, publicLookup, 5*time.Second)
+}
+
+// publicDNS asks a public DNS server directly. This machine's own resolver
+// would remember that a brand-new name doesn't exist yet, and keep failing
+// for a while after it does.
+var publicDNS = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+	var d net.Dialer
+	return d.DialContext(ctx, network, "1.1.1.1:53")
+}}
+
+func publicLookup(ctx context.Context, host string) error {
+	_, err := publicDNS.LookupHost(ctx, host+".") // the dot: never try search domains
+	return err
+}
+
+// waitForDNS looks host up every interval until lookup finds it or ctx ends.
+func waitForDNS(ctx context.Context, host string, lookup func(context.Context, string) error, interval time.Duration) error {
+	for {
+		err := lookup(ctx, host)
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("public DNS doesn't know %s yet: %w", host, err)
+		case <-time.After(interval):
+		}
+	}
 }
 
 // Logout takes the device off the tailnet.
