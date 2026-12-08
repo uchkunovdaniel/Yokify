@@ -84,6 +84,7 @@ export interface SavedFunction {
 	public?: boolean; // whether it has a public link
 	publicUrl?: string; // the link, once the provider has one
 	publicError?: string; // why a public function's link doesn't work
+	publicPending?: boolean; // the link is on its way, such as a device still joining
 	requests24h?: number | null; // its requests in the last 24 hours, null when they aren't counted
 }
 

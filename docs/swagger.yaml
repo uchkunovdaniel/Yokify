@@ -112,8 +112,15 @@ definitions:
         $ref: '#/definitions/domain.Settings'
       provider:
         type: string
+      tailscale:
+        $ref: '#/definitions/server.tailscaleRequest'
     type: object
   server.renderRequest:
+    type: object
+  server.tailscaleRequest:
+    properties:
+      authKey:
+        type: string
     type: object
   store.Settings:
     properties:
@@ -649,7 +656,8 @@ paths:
         Saves how public links are served, then switches to it: the provider in use stops, and the new one
         starts in the background. Bad settings are refused, and then nothing changes.
       parameters:
-      - description: provider (off or domain), dashboardPublic, and the domain's settings
+      - description: provider, dashboardPublic, and its settings; an empty tailscale.authKey
+          keeps the saved one
         in: body
         name: settings
         required: true

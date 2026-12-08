@@ -2,7 +2,7 @@ import { api } from '#lib/api.js';
 
 type Fetch = typeof fetch;
 
-export type ProviderName = 'off' | 'domain';
+export type ProviderName = 'off' | 'domain' | 'tailscale';
 
 export interface DomainSettings {
 	domain: string;
@@ -21,15 +21,18 @@ export interface PublishSettings {
 	provider: ProviderName;
 	dashboardPublic: boolean;
 	domain?: DomainSettings;
+	tailscale?: { hasAuthKey: boolean }; // the key itself is never sent back
 	status: PublishStatus;
 	dashboardUrl?: string;
 	dashboardError?: string;
+	dashboardPending?: boolean;
 }
 
 export interface PublicState {
 	public: boolean;
 	publicUrl?: string;
 	publicError?: string;
+	publicPending?: boolean;
 }
 
 export function getPublish(f: Fetch) {
@@ -38,7 +41,12 @@ export function getPublish(f: Fetch) {
 
 export function savePublish(
 	f: Fetch,
-	s: { provider: ProviderName; dashboardPublic: boolean; domain?: DomainSettings }
+	s: {
+		provider: ProviderName;
+		dashboardPublic: boolean;
+		domain?: DomainSettings;
+		tailscale?: { authKey: string };
+	}
 ) {
 	return api<PublishSettings>(f, '/publish', {
 		method: 'PUT',

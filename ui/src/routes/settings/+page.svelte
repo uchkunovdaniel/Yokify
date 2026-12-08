@@ -86,6 +86,9 @@
 	let pubStatus = $state<PublishStatus | null>(savedPublish?.status ?? null);
 	let dashboardUrl = $state(savedPublish?.dashboardUrl ?? '');
 	let dashboardError = $state(savedPublish?.dashboardError ?? '');
+	let dashboardPending = $state(savedPublish?.dashboardPending ?? false);
+	let authKey = $state(''); // only ever typed in; the saved key never comes back
+	let hasAuthKey = $state(savedPublish?.tailscale?.hasAuthKey ?? false);
 	let savingPublish = $state(false);
 	let publishProblem = $state('');
 
@@ -93,15 +96,20 @@
 		status: PublishStatus;
 		dashboardUrl?: string;
 		dashboardError?: string;
+		dashboardPending?: boolean;
+		tailscale?: { hasAuthKey: boolean };
 	}) {
 		pubStatus = p.status;
 		dashboardUrl = p.dashboardUrl ?? '';
 		dashboardError = p.dashboardError ?? '';
+		dashboardPending = p.dashboardPending ?? false;
+		hasAuthKey = p.tailscale?.hasAuthKey ?? false;
 	}
 
-	// While the provider starts, ask how it's doing every second and a half.
+	// While the provider starts, or the dashboard's link is on its way, ask
+	// how it's doing every second and a half.
 	$effect(() => {
-		if (pubStatus?.state !== 'starting') return;
+		if (pubStatus?.state !== 'starting' && !dashboardPending) return;
 		const timer = setInterval(async () => {
 			try {
 				showPublish(await getPublish(fetch));
@@ -129,9 +137,11 @@
 									httpPort: Number(httpPort),
 									httpsPort: Number(httpsPort)
 								}
-							: undefined
+							: undefined,
+					tailscale: provider === 'tailscale' && authKey ? { authKey } : undefined
 				})
 			);
+			authKey = '';
 			toast('Saved public links');
 		} catch (err) {
 			publishProblem = (err as Error).message;
@@ -146,6 +156,11 @@
 			v: 'domain',
 			t: 'Your own domain',
 			d: 'Yōkify answers on ports 80 and 443 and gets certificates from Let’s Encrypt.'
+		},
+		{
+			v: 'tailscale',
+			t: 'Tailscale Funnel',
+			d: 'Each public function gets its own device on your tailnet, at a ts.net address.'
 		}
 	];
 
@@ -314,7 +329,7 @@
 					page.
 				</p>
 			</div>
-			<RadioGroup.Root bind:value={provider} class="grid gap-3 sm:grid-cols-2">
+			<RadioGroup.Root bind:value={provider} class="grid gap-3 sm:grid-cols-3">
 				{#each providerChoices as o (o.v)}
 					<Label
 						for="provider-{o.v}"
@@ -372,6 +387,43 @@
 				</ol>
 				<p class="type-label">Saving accepts Let’s Encrypt’s Subscriber Agreement.</p>
 			{/if}
+			{#if provider === 'tailscale'}
+				<div class="flex flex-col gap-2">
+					<Label for="pub-authkey">Auth key or OAuth client secret</Label>
+					<Input
+						id="pub-authkey"
+						type="password"
+						class="type-mono"
+						autocomplete="off"
+						placeholder={hasAuthKey
+							? 'Saved. Enter a new key to replace it.'
+							: 'tskey-auth-… or tskey-client-…'}
+						bind:value={authKey}
+					/>
+					<span class="type-label">
+						An auth key must be reusable and tagged <span class="type-mono">tag:yokify</span>, and
+						stops working for new devices when it expires. An OAuth client secret never expires:
+						give its client the Auth Keys write scope and <span class="type-mono">tag:yokify</span>.
+					</span>
+				</div>
+				<ol class="flex list-decimal flex-col gap-1 pl-5 text-muted-foreground">
+					<li>In the Tailscale admin console, turn on MagicDNS and HTTPS certificates.</li>
+					<li>
+						In the access policy, let the tag use Funnel:
+						<span class="type-mono">
+							{'"nodeAttrs": [{"target": ["tag:yokify"], "attr": ["funnel"]}]'}
+						</span>
+					</li>
+					<li>
+						Turn on Public for a function. Its link is
+						<span class="type-mono">https://&lt;name&gt;.&lt;tailnet&gt;.ts.net</span>.
+					</li>
+				</ol>
+				<p class="type-label">
+					Each public function runs its own Tailscale device inside Yōkify, about 20–30 MB of memory
+					each.
+				</p>
+			{/if}
 
 			<div class="flex items-start justify-between gap-6 border-t pt-4">
 				<div>
@@ -389,6 +441,9 @@
 						>
 							{dashboardUrl}
 						</a>
+					{/if}
+					{#if dashboardPublic && dashboardPending}
+						<p class="type-label">Getting the link…</p>
 					{/if}
 					{#if dashboardError}<p class="type-label text-destructive">{dashboardError}</p>{/if}
 				</div>
