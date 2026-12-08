@@ -128,12 +128,20 @@
 	const pub = $derived({
 		on: data.saved?.public ?? false,
 		url: data.saved?.publicUrl ?? '',
-		error: data.saved?.publicError ?? ''
+		error: data.saved?.publicError ?? '',
+		pending: data.saved?.publicPending ?? false
 	});
 	// The switch's own position: it follows the saved flag, and goes back when
 	// a change fails.
 	let publicOn = $derived(pub.on);
 	let switchingPublic = $state(false);
+
+	// While the link is on its way, check again every two seconds.
+	$effect(() => {
+		if (!pub.on || !pub.pending) return;
+		const timer = setInterval(() => invalidate('app:containers'), 2000);
+		return () => clearInterval(timer);
+	});
 
 	// Why the Public switch can't be used, or '' when it can.
 	const publicBlocked = $derived.by(() => {
@@ -151,9 +159,11 @@
 		if (!fn) return;
 		switchingPublic = true;
 		try {
-			await setPublic(fetch, fn.name, next);
+			const res = await setPublic(fetch, fn.name, next);
 			await invalidate('app:containers');
-			toast(next ? `${fn.name} has a public link` : `${fn.name} is private again`);
+			if (!next) toast(`${fn.name} is private again`);
+			else if (res.publicPending) toast(`${fn.name} is getting a public link`);
+			else toast(`${fn.name} has a public link`);
 		} catch (e) {
 			publicOn = !next;
 			toast.error((e as Error).message);
@@ -442,6 +452,9 @@
 						{/if}
 						{#if pub.on && pub.error}
 							<p class="type-label mt-1 text-destructive">{pub.error}</p>
+						{/if}
+						{#if pub.on && pub.pending}
+							<p class="type-label mt-1">Getting the link…</p>
 						{/if}
 						{#if publicBlocked}<p class="type-label mt-1">{publicBlocked}</p>{/if}
 					</div>
