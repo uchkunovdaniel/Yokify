@@ -14,6 +14,7 @@ import (
 	"Yokify/podman"
 	"Yokify/proxy"
 	"Yokify/publish"
+	"Yokify/publish/cloudflare"
 	"Yokify/store"
 
 	_ "Yokify/docs" // Add swagger docs
@@ -50,11 +51,12 @@ type createContainerRequest struct {
 
 // Server is a REST API server for managing containers and images.
 type Server struct {
-	rt     runtime
-	db     *store.Store   // settings and deployment history
-	router proxy.Router   // gives each function an address that outlives its containers
-	gh     *github.Client // talks to GitHub as the app Yōkify created
-	states sync.Map       // connect-flow state → when it was issued
+	rt            runtime
+	cloudflareAPI string         // where Cloudflare's API answers; tests point it at a fake
+	db            *store.Store   // settings and deployment history
+	router        proxy.Router   // gives each function an address that outlives its containers
+	gh            *github.Client // talks to GitHub as the app Yōkify created
+	states        sync.Map       // connect-flow state → when it was issued
 
 	readyTimeout time.Duration    // how long a new version has to answer before a deploy fails
 	running      sync.Map         // deployment ID → runningDeploy, for the deploys still running
@@ -64,7 +66,8 @@ type Server struct {
 
 // New creates a new server instance with the given runtime, database and router.
 func New(rt runtime, db *store.Store, router proxy.Router) *Server {
-	return &Server{rt: rt, db: db, router: router, gh: github.New(), readyTimeout: time.Minute}
+	return &Server{rt: rt, db: db, router: router, gh: github.New(), readyTimeout: time.Minute,
+		cloudflareAPI: cloudflare.DefaultAPI}
 }
 
 // GetContainers get-containers
@@ -249,6 +252,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/functions/{name}/public", s.PutFunctionPublic)
 	mux.HandleFunc("GET /api/publish", s.GetPublish)
 	mux.HandleFunc("PUT /api/publish", s.PutPublish)
+	mux.HandleFunc("POST /api/publish/cloudflare/zones", s.PostCloudflareZones)
 	mux.HandleFunc("POST /api/functions/{name}/rollback", s.RollbackFunction)
 	mux.HandleFunc("GET /api/settings", s.GetSettings)
 	mux.HandleFunc("PUT /api/settings", s.SaveSettings)

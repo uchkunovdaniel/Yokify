@@ -31,6 +31,17 @@ definitions:
         description: '"tcp" (default), "udp" or "sctp"'
         type: string
     type: object
+  server.cloudflareRequest:
+    properties:
+      accountId:
+        type: string
+      token:
+        type: string
+      zone:
+        type: string
+      zoneId:
+        type: string
+    type: object
   server.createContainerRequest:
     properties:
       env:
@@ -106,6 +117,8 @@ definitions:
     type: object
   server.publishRequest:
     properties:
+      cloudflare:
+        $ref: '#/definitions/server.cloudflareRequest'
       dashboardPublic:
         type: boolean
       domain:
@@ -120,6 +133,11 @@ definitions:
   server.tailscaleRequest:
     properties:
       authKey:
+        type: string
+    type: object
+  server.zonesRequest:
+    properties:
+      token:
         type: string
     type: object
   store.Settings:
@@ -656,7 +674,7 @@ paths:
         Saves how public links are served, then switches to it: the provider in use stops, and the new one
         starts in the background. Bad settings are refused, and then nothing changes.
       parameters:
-      - description: provider, dashboardPublic, and its settings; an empty tailscale.authKey
+      - description: provider, dashboardPublic, and its settings; an empty secret
           keeps the saved one
         in: body
         name: settings
@@ -665,6 +683,22 @@ paths:
           $ref: '#/definitions/server.publishRequest'
       responses: {}
       summary: put-publish
+      tags:
+      - Public links
+  /api/publish/cloudflare/zones:
+    post:
+      description: |-
+        The domains a Cloudflare API token can see, so Settings can offer them before saving. An empty
+        token uses the saved one.
+      parameters:
+      - description: token
+        in: body
+        name: token
+        required: true
+        schema:
+          $ref: '#/definitions/server.zonesRequest'
+      responses: {}
+      summary: post-cloudflare-zones
       tags:
       - Public links
   /api/settings:

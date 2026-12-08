@@ -700,12 +700,33 @@ const docTemplate = `{
                 "summary": "put-publish",
                 "parameters": [
                     {
-                        "description": "provider, dashboardPublic, and its settings; an empty tailscale.authKey keeps the saved one",
+                        "description": "provider, dashboardPublic, and its settings; an empty secret keeps the saved one",
                         "name": "settings",
                         "in": "body",
                         "required": true,
                         "schema": {
                             "$ref": "#/definitions/server.publishRequest"
+                        }
+                    }
+                ],
+                "responses": {}
+            }
+        },
+        "/api/publish/cloudflare/zones": {
+            "post": {
+                "description": "The domains a Cloudflare API token can see, so Settings can offer them before saving. An empty\ntoken uses the saved one.",
+                "tags": [
+                    "Public links"
+                ],
+                "summary": "post-cloudflare-zones",
+                "parameters": [
+                    {
+                        "description": "token",
+                        "name": "token",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.zonesRequest"
                         }
                     }
                 ],
@@ -840,6 +861,23 @@ const docTemplate = `{
                 }
             }
         },
+        "server.cloudflareRequest": {
+            "type": "object",
+            "properties": {
+                "accountId": {
+                    "type": "string"
+                },
+                "token": {
+                    "type": "string"
+                },
+                "zone": {
+                    "type": "string"
+                },
+                "zoneId": {
+                    "type": "string"
+                }
+            }
+        },
         "server.createContainerRequest": {
             "type": "object",
             "required": [
@@ -952,6 +990,9 @@ const docTemplate = `{
         "server.publishRequest": {
             "type": "object",
             "properties": {
+                "cloudflare": {
+                    "$ref": "#/definitions/server.cloudflareRequest"
+                },
                 "dashboardPublic": {
                     "type": "boolean"
                 },
@@ -973,6 +1014,14 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "authKey": {
+                    "type": "string"
+                }
+            }
+        },
+        "server.zonesRequest": {
+            "type": "object",
+            "properties": {
+                "token": {
                     "type": "string"
                 }
             }
