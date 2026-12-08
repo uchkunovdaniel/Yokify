@@ -1,6 +1,6 @@
 // Package cloudflare serves public links through a Cloudflare Tunnel: a
 // cloudflared container connects out to Cloudflare, so no port is opened,
-// and one wildcard DNS record sends every name under the domain to it.
+// and each public function gets a DNS record such as web.example.com.
 package cloudflare
 
 import (
@@ -105,16 +105,12 @@ func failure(res *http.Response, env envelope) *Error {
 	return e
 }
 
-// all reads every page of the list at path, which may have a query already.
+// all reads every page of the list at path, which has no query yet.
 func all[T any](ctx context.Context, a *API, path string) ([]T, error) {
-	sep := "?"
-	if strings.Contains(path, "?") {
-		sep = "&"
-	}
 	var list []T
 	for page := 1; ; page++ {
 		var items []T
-		pages, err := a.call(ctx, http.MethodGet, fmt.Sprintf("%s%sper_page=50&page=%d", path, sep, page), nil, &items)
+		pages, err := a.call(ctx, http.MethodGet, fmt.Sprintf("%s?per_page=50&page=%d", path, page), nil, &items)
 		if err != nil {
 			return nil, err
 		}
@@ -233,17 +229,6 @@ func (a *API) Records(ctx context.Context, zone string) ([]Record, error) {
 	return all[Record](ctx, a, recordsOf(zone))
 }
 
-// RecordsNamed lists the zone's records for one name, such as shop.com or
-// *.example.com.
-func (a *API) RecordsNamed(ctx context.Context, zone, name string) ([]Record, error) {
-	return all[Record](ctx, a, recordsOf(zone)+"?name.exact="+url.QueryEscape(name))
-}
-
-// RecordsMarked lists the zone's records whose comment is exactly comment.
-func (a *API) RecordsMarked(ctx context.Context, zone, comment string) ([]Record, error) {
-	return all[Record](ctx, a, recordsOf(zone)+"?comment.exact="+url.QueryEscape(comment))
-}
-
 // CreateRecord adds r to the zone.
 func (a *API) CreateRecord(ctx context.Context, zone string, r Record) error {
 	_, err := a.call(ctx, http.MethodPost, recordsOf(zone), r, nil)
@@ -255,3 +240,6 @@ func (a *API) DeleteRecord(ctx context.Context, zone, id string) error {
 	_, err := a.call(ctx, http.MethodDelete, recordsOf(zone)+"/"+url.PathEscape(id), nil, nil)
 	return err
 }
+
+// Comment marks the DNS records Yōkify made: the only ones it changes.
+const Comment = "Managed by Yōkify"
