@@ -700,7 +700,7 @@ const docTemplate = `{
                 "summary": "put-publish",
                 "parameters": [
                     {
-                        "description": "provider (off or domain), dashboardPublic, and the domain's settings",
+                        "description": "provider, dashboardPublic, and its settings; an empty tailscale.authKey keeps the saved one",
                         "name": "settings",
                         "in": "body",
                         "required": true,
@@ -960,11 +960,22 @@ const docTemplate = `{
                 },
                 "provider": {
                     "type": "string"
+                },
+                "tailscale": {
+                    "$ref": "#/definitions/server.tailscaleRequest"
                 }
             }
         },
         "server.renderRequest": {
             "type": "object"
+        },
+        "server.tailscaleRequest": {
+            "type": "object",
+            "properties": {
+                "authKey": {
+                    "type": "string"
+                }
+            }
         },
         "store.Settings": {
             "type": "object",

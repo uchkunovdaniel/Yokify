@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 
 	"Yokify/publish"
 	"Yokify/publish/domain"
+	"Yokify/publish/tailscale"
 	"Yokify/store"
 )
 
@@ -26,6 +28,12 @@ func providerFor(dir string) publish.Factory {
 				return nil, err
 			}
 			return domain.New(s, dir)
+		case "tailscale":
+			s, err := providerSettings[tailscale.Settings](cfg.Settings, "tailscale")
+			if err != nil {
+				return nil, err
+			}
+			return tailscale.New(s, dir, tailscale.TSNet)
 		}
 		return nil, fmt.Errorf("unknown provider %q", cfg.Provider)
 	}
@@ -119,41 +127,53 @@ func (s *Server) syncPublic(ctx context.Context) {
 	s.links.Sync(ctx, names)
 }
 
-// publicLink is a public function's link or why it has none.
-func (s *Server) publicLink(name string, public bool) (string, string) {
+// publicLink is a public function's link, or why it has none, or that it is
+// on its way.
+func (s *Server) publicLink(name string, public bool) publish.Link {
 	if !public {
-		return "", ""
+		return publish.Link{}
 	}
 	if s.links == nil {
-		return "", "Public links aren't available."
+		return publish.Link{Error: "Public links aren't available."}
 	}
 	if l, ok := s.links.Link(name); ok {
-		return l.URL, l.Error
+		return l
 	}
 	switch st := s.links.Status(); st.State {
 	case publish.StateOff:
-		return "", "Public links are off. Choose how they're served in Settings."
-	case publish.StateStarting:
-		return "", "Public links are starting."
+		return publish.Link{Error: "Public links are off. Choose how they're served in Settings."}
 	case publish.StateFailed:
-		return "", "Public links failed to start: " + st.Error
+		return publish.Link{Error: "Public links failed to start: " + st.Error}
 	}
-	return "", ""
+	return publish.Link{Pending: true} // starting, or not synced yet
 }
 
 type publishResponse struct {
-	Provider        string           `json:"provider"`
-	DashboardPublic bool             `json:"dashboardPublic"`
-	Domain          *domain.Settings `json:"domain,omitempty"`
-	Status          publish.Status   `json:"status"`
-	DashboardURL    string           `json:"dashboardUrl,omitempty"`
-	DashboardError  string           `json:"dashboardError,omitempty"`
+	Provider         string             `json:"provider"`
+	DashboardPublic  bool               `json:"dashboardPublic"`
+	Domain           *domain.Settings   `json:"domain,omitempty"`
+	Tailscale        *tailscaleResponse `json:"tailscale,omitempty"`
+	Status           publish.Status     `json:"status"`
+	DashboardURL     string             `json:"dashboardUrl,omitempty"`
+	DashboardError   string             `json:"dashboardError,omitempty"`
+	DashboardPending bool               `json:"dashboardPending,omitempty"`
+}
+
+// tailscaleResponse says whether an auth key is saved, never the key.
+type tailscaleResponse struct {
+	HasAuthKey bool `json:"hasAuthKey"`
 }
 
 type publishRequest struct {
-	Provider        string           `json:"provider"`
-	DashboardPublic bool             `json:"dashboardPublic"`
-	Domain          *domain.Settings `json:"domain"`
+	Provider        string            `json:"provider"`
+	DashboardPublic bool              `json:"dashboardPublic"`
+	Domain          *domain.Settings  `json:"domain"`
+	Tailscale       *tailscaleRequest `json:"tailscale"`
+}
+
+// tailscaleRequest brings a new auth key; an empty one keeps the saved key.
+type tailscaleRequest struct {
+	AuthKey string `json:"authKey"`
 }
 
 // GetPublish get-publish
@@ -172,10 +192,14 @@ func (s *Server) GetPublish(w http.ResponseWriter, r *http.Request) {
 	if d, err := providerSettings[domain.Settings](cfg.Settings, "domain"); err == nil && d.Domain != "" {
 		res.Domain = &d
 	}
+	if t, err := providerSettings[tailscale.Settings](cfg.Settings, "tailscale"); err == nil && t.AuthKey != "" {
+		res.Tailscale = &tailscaleResponse{HasAuthKey: true}
+	}
 	if s.links != nil {
 		res.Status = s.links.Status() // says why the dashboard has no link yet
-		if l, ok := s.links.Link(publish.Dashboard); ok && cfg.Dashboard {
-			res.DashboardURL, res.DashboardError = l.URL, l.Error
+		if cfg.Dashboard && res.Status.State == publish.StateRunning {
+			l := s.publicLink(publish.Dashboard, true)
+			res.DashboardURL, res.DashboardError, res.DashboardPending = l.URL, l.Error, l.Pending
 		}
 	}
 	writeJSON(w, res, nil)
@@ -186,7 +210,7 @@ func (s *Server) GetPublish(w http.ResponseWriter, r *http.Request) {
 // @Description Saves how public links are served, then switches to it: the provider in use stops, and the new one
 // @Description starts in the background. Bad settings are refused, and then nothing changes.
 // @Tags Public links
-// @Param settings body publishRequest true "provider (off or domain), dashboardPublic, and the domain's settings"
+// @Param settings body publishRequest true "provider, dashboardPublic, and its settings; an empty tailscale.authKey keeps the saved one"
 // @Router /api/publish [PUT]
 func (s *Server) PutPublish(w http.ResponseWriter, r *http.Request) {
 	req, err := readJSON[publishRequest](w, r)
@@ -232,8 +256,10 @@ func (s *Server) PutPublish(w http.ResponseWriter, r *http.Request) {
 // publishRequestConfig is the saved config with req applied, and the status
 // to answer with when req won't do.
 func (s *Server) publishRequestConfig(ctx context.Context, req publishRequest) (publish.Config, int, error) {
-	if req.Provider != publish.StateOff && req.Provider != "domain" {
-		return publish.Config{}, http.StatusBadRequest, errors.New("choose off or domain")
+	switch req.Provider {
+	case publish.StateOff, "domain", "tailscale":
+	default:
+		return publish.Config{}, http.StatusBadRequest, errors.New("choose off, domain or tailscale")
 	}
 	cfg, err := s.publishConfig(ctx)
 	if err != nil {
@@ -249,7 +275,21 @@ func (s *Server) publishRequestConfig(ctx context.Context, req publishRequest) (
 			return cfg, http.StatusInternalServerError, err
 		}
 	}
+	if key := tailscaleKey(req); key != "" {
+		t := tailscale.Settings{AuthKey: key}
+		if cfg.Settings, err = withProviderSettings(cfg.Settings, "tailscale", t); err != nil {
+			return cfg, http.StatusInternalServerError, err
+		}
+	}
 	return cfg, 0, nil
+}
+
+// tailscaleKey is the auth key req brings, or "" to keep the saved one.
+func tailscaleKey(req publishRequest) string {
+	if req.Tailscale == nil {
+		return ""
+	}
+	return strings.TrimSpace(req.Tailscale.AuthKey)
 }
 
 type publicRequest struct {
@@ -257,9 +297,10 @@ type publicRequest struct {
 }
 
 type publicResponse struct {
-	Public      bool   `json:"public"`
-	PublicURL   string `json:"publicUrl,omitempty"`
-	PublicError string `json:"publicError,omitempty"`
+	Public        bool   `json:"public"`
+	PublicURL     string `json:"publicUrl,omitempty"`
+	PublicError   string `json:"publicError,omitempty"`
+	PublicPending bool   `json:"publicPending,omitempty"`
 }
 
 // PutFunctionPublic put-function-public
@@ -293,7 +334,6 @@ func (s *Server) PutFunctionPublic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.syncPublic(r.Context())
-	res := publicResponse{Public: req.Public}
-	res.PublicURL, res.PublicError = s.publicLink(name, req.Public)
-	writeJSON(w, res, nil)
+	l := s.publicLink(name, req.Public)
+	writeJSON(w, publicResponse{Public: req.Public, PublicURL: l.URL, PublicError: l.Error, PublicPending: l.Pending}, nil)
 }
