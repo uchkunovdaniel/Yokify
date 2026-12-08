@@ -240,6 +240,3 @@ func (a *API) DeleteRecord(ctx context.Context, zone, id string) error {
 	_, err := a.call(ctx, http.MethodDelete, recordsOf(zone)+"/"+url.PathEscape(id), nil, nil)
 	return err
 }
-
-// Comment marks the DNS records Yōkify made: the only ones it changes.
-const Comment = "Managed by Yōkify"
