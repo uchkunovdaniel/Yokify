@@ -34,6 +34,13 @@ type Forgetter interface {
 	Forget(name string)
 }
 
+// Retirer is a provider that leaves something behind when it stops, such as
+// a tunnel and DNS records, so its links come back quickly after a restart.
+// Retire removes it, when Yōkify switches to another provider.
+type Retirer interface {
+	Retire(ctx context.Context) error
+}
+
 // Link is a name's public address, or why it has none.
 type Link struct {
 	URL     string `json:"url,omitempty"`
@@ -85,6 +92,7 @@ type Manager struct {
 	mu     sync.Mutex
 	gen    int // counts Applies, so a provider that was switched away from is ignored
 	p      Provider
+	name   string // the provider in use, as Config names it
 	status Status
 	names  []string // the public functions
 	dash   bool
@@ -112,7 +120,8 @@ func (m *Manager) Apply(ctx context.Context, cfg Config, names []string) error {
 	m.syncing.Lock() // so no Sync reaches the old provider once it is stopped
 	defer m.syncing.Unlock()
 	m.mu.Lock()
-	old, cancelOld := m.p, m.startCancel
+	old, oldName, cancelOld := m.p, m.name, m.startCancel
+	m.name = cfg.Provider
 	m.gen++
 	gen := m.gen
 	m.p, m.names, m.dash, m.links = p, slices.Clone(names), cfg.Dashboard, map[string]Link{}
@@ -130,6 +139,9 @@ func (m *Manager) Apply(ctx context.Context, cfg Config, names []string) error {
 	}
 	if old != nil {
 		m.stop(ctx, old)
+		if oldName != cfg.Provider {
+			m.retire(ctx, old)
+		}
 	}
 	if p != nil {
 		go m.start(startCtx, cancelStart, gen, p)
@@ -163,6 +175,19 @@ func (m *Manager) stop(ctx context.Context, p Provider) {
 	defer cancel()
 	if err := p.Stop(ctx); err != nil {
 		log.Printf("public links: stop: %v", err)
+	}
+}
+
+// retire lets p remove what it left behind, giving it stopTimeout at most.
+func (m *Manager) retire(ctx context.Context, p Provider) {
+	r, ok := p.(Retirer)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.stopTimeout)
+	defer cancel()
+	if err := r.Retire(ctx); err != nil {
+		log.Printf("public links: clean up: %v", err)
 	}
 }
 
