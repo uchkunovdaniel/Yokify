@@ -28,6 +28,12 @@ type Reporter interface {
 	Problem(name string) string
 }
 
+// Forgetter is a provider that keeps something for a name even after it goes
+// private, such as a device, and lets go of it once the name is gone for good.
+type Forgetter interface {
+	Forget(name string)
+}
+
 // Link is a name's public address, or why it has none.
 type Link struct {
 	URL     string `json:"url,omitempty"`
@@ -227,6 +233,17 @@ func (m *Manager) Link(name string) (Link, bool) {
 		}
 	}
 	return l, true
+}
+
+// Forget tells the provider in use that name is gone for good, such as a
+// removed function. Call it before the Sync that drops name.
+func (m *Manager) Forget(name string) {
+	m.mu.Lock()
+	p := m.p
+	m.mu.Unlock()
+	if f, ok := p.(Forgetter); ok {
+		f.Forget(name)
+	}
 }
 
 // Close stops the provider in use.

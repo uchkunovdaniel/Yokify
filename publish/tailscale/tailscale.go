@@ -55,6 +55,7 @@ type Provider struct {
 	stop    context.CancelFunc
 	devices map[string]*device
 	gone    map[string]chan struct{} // closed once a name's old device has left
+	forget  map[string]bool          // names whose device leaves the tailnet when it goes
 	leaving sync.WaitGroup
 }
 
@@ -69,8 +70,9 @@ type device struct {
 }
 
 var (
-	_ publish.Provider = (*Provider)(nil)
-	_ publish.Linker   = (*Provider)(nil)
+	_ publish.Provider  = (*Provider)(nil)
+	_ publish.Linker    = (*Provider)(nil)
+	_ publish.Forgetter = (*Provider)(nil)
 )
 
 // New returns the provider for s, keeping device state under dir.
@@ -81,7 +83,7 @@ func New(s Settings, dir string, join Joiner) (*Provider, error) {
 	}
 	life, stop := context.WithCancel(context.Background())
 	return &Provider{settings: s, dir: dir, join: join, life: life, stop: stop,
-		devices: map[string]*device{}, gone: map[string]chan struct{}{}}, nil
+		devices: map[string]*device{}, gone: map[string]chan struct{}{}, forget: map[string]bool{}}, nil
 }
 
 // Start implements publish.Provider. Devices join as names are synced, so
@@ -97,7 +99,8 @@ func (p *Provider) Start(_ context.Context, gw *publish.Gateway) error {
 }
 
 // Sync implements publish.Provider: a device joins for each new name, in the
-// background, and the device of a name that went private leaves the tailnet.
+// background, and the device of a name that went private disconnects. It
+// keeps its place on the tailnet, so the name gets the same link next time.
 func (p *Provider) Sync(_ context.Context, names []string) map[string]publish.Link {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -116,14 +119,39 @@ func (p *Provider) Sync(_ context.Context, names []string) map[string]publish.Li
 	}
 	for n, d := range p.devices {
 		if !want[n] {
-			delete(p.devices, n)
-			done := make(chan struct{})
-			p.gone[n] = done
-			p.leaving.Add(1)
-			go p.leave(n, d, done)
+			p.retire(n, d)
 		}
 	}
 	return links
+}
+
+// retire disconnects name's device in the background, and takes it off the
+// tailnet if name was forgotten. The caller holds mu.
+func (p *Provider) retire(name string, d *device) {
+	delete(p.devices, name)
+	forget := p.forget[name]
+	delete(p.forget, name)
+	go p.leave(name, d, forget, p.leaveStarts(name))
+}
+
+// leaveStarts records that name's device is going, and returns the channel
+// to close once it has. The caller holds mu.
+func (p *Provider) leaveStarts(name string) chan struct{} {
+	done := make(chan struct{})
+	p.gone[name] = done
+	p.leaving.Add(1)
+	return done
+}
+
+// left records that name's device has gone.
+func (p *Provider) left(name string, done chan struct{}) {
+	close(done)
+	p.mu.Lock()
+	if p.gone[name] == done {
+		delete(p.gone, name)
+	}
+	p.mu.Unlock()
+	p.leaving.Done()
 }
 
 // startDevice makes name's device and joins it in the background. The caller
@@ -195,11 +223,10 @@ func serve(s *http.Server, ln net.Listener) {
 	}
 }
 
-// leave takes the device of a name that went private off the tailnet and
-// deletes its state.
-func (p *Provider) leave(name string, d *device, done chan struct{}) {
-	defer p.leaving.Done()
-	defer close(done)
+// leave disconnects the device of a name that went private. When forget is
+// set it also takes the device off the tailnet and deletes its state.
+func (p *Provider) leave(name string, d *device, forget bool, done chan struct{}) {
+	defer p.left(name, done)
 	d.cancel()
 	<-d.done
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -210,7 +237,7 @@ func (p *Provider) leave(name string, d *device, done chan struct{}) {
 	if srv != nil {
 		_ = srv.Shutdown(ctx)
 	}
-	if joined {
+	if forget && joined {
 		if err := d.dev.Logout(ctx); err != nil {
 			log.Printf("public links: %s leaving the tailnet: %v", name, err)
 		}
@@ -218,14 +245,56 @@ func (p *Provider) leave(name string, d *device, done chan struct{}) {
 	if started {
 		_ = d.dev.Close()
 	}
+	if forget {
+		p.removeState(name)
+	}
+}
+
+// Forget implements publish.Forgetter: name is gone for good, so its device
+// leaves the tailnet and its state is deleted, whether name is public now or
+// only was before.
+func (p *Provider) Forget(name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.life.Err() != nil {
+		return
+	}
+	if _, ok := p.devices[name]; ok {
+		p.forget[name] = true // its device leaves once Sync drops the name
+		return
+	}
+	if _, err := os.Stat(p.stateDir(name)); err != nil {
+		return // it never had a device
+	}
+	after := p.gone[name]
+	go p.forgetOffline(name, after, p.leaveStarts(name))
+}
+
+// forgetOffline brings back the device of a name that isn't public only to
+// take it off the tailnet, then deletes its state.
+func (p *Provider) forgetOffline(name string, after <-chan struct{}, done chan struct{}) {
+	defer p.left(name, done)
+	if after != nil {
+		<-after
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), joinTimeout)
+	defer cancel()
+	dev := p.join(name, p.stateDir(name), p.settings.AuthKey)
+	_, err := dev.Up(ctx)
+	if err == nil {
+		err = dev.Logout(ctx)
+	}
+	if err != nil {
+		log.Printf("public links: %s leaving the tailnet: %v", name, err)
+	}
+	_ = dev.Close()
+	p.removeState(name)
+}
+
+func (p *Provider) removeState(name string) {
 	if err := os.RemoveAll(p.stateDir(name)); err != nil {
 		log.Printf("public links: %v", err)
 	}
-	p.mu.Lock()
-	if p.gone[name] == done {
-		delete(p.gone, name)
-	}
-	p.mu.Unlock()
 }
 
 // Link implements publish.Linker: the name's link once its device has
