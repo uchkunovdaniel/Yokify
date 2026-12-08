@@ -389,18 +389,21 @@
 			{/if}
 			{#if provider === 'tailscale'}
 				<div class="flex flex-col gap-2">
-					<Label for="pub-authkey">Auth key</Label>
+					<Label for="pub-authkey">Auth key or OAuth client secret</Label>
 					<Input
 						id="pub-authkey"
 						type="password"
 						class="type-mono"
 						autocomplete="off"
-						placeholder={hasAuthKey ? 'Saved. Enter a new key to replace it.' : 'tskey-auth-…'}
+						placeholder={hasAuthKey
+							? 'Saved. Enter a new key to replace it.'
+							: 'tskey-auth-… or tskey-client-…'}
 						bind:value={authKey}
 					/>
 					<span class="type-label">
-						Make it reusable, and give it a tag such as <span class="type-mono">tag:yokify</span> so the
-						devices’ keys don’t expire.
+						An auth key must be reusable and tagged <span class="type-mono">tag:yokify</span>, and
+						stops working for new devices when it expires. An OAuth client secret never expires:
+						give its client the Auth Keys write scope and <span class="type-mono">tag:yokify</span>.
 					</span>
 				</div>
 				<ol class="flex list-decimal flex-col gap-1 pl-5 text-muted-foreground">

@@ -18,18 +18,38 @@ func init() {
 	logtail.Disable()
 }
 
+// Tag is the tag Yōkify's devices ask for when they join with an OAuth
+// client secret.
+const Tag = "tag:yokify"
+
 // TSNet makes a real device: a full Tailscale node inside Yōkify, about
-// 20–30 MB of memory each.
+// 20–30 MB of memory each. authKey is an auth key, or an OAuth client secret
+// that makes one for each device.
 func TSNet(name, dir, authKey string) Device {
+	key, tags := joinKey(authKey)
 	return &tsnetDevice{s: &tsnet.Server{
-		Hostname: name,
-		Dir:      dir,
-		AuthKey:  authKey,
-		Logf:     func(string, ...any) {}, // Tailscale's own debug chatter
+		Hostname:      name,
+		Dir:           dir,
+		AuthKey:       key,
+		AdvertiseTags: tags,
+		Logf:          func(string, ...any) {}, // Tailscale's own debug chatter
 		UserLogf: func(format string, args ...any) {
 			log.Printf("tailscale %s: "+format, append([]any{name}, args...)...)
 		},
 	}}
+}
+
+// joinKey is the key a device joins with, and the tags it asks for. An OAuth
+// client secret needs a tag, and its devices must outlive a restart and not
+// wait for approval, which the secret's own options otherwise default against.
+func joinKey(authKey string) (string, []string) {
+	if !strings.HasPrefix(authKey, "tskey-client-") {
+		return authKey, nil
+	}
+	if !strings.Contains(authKey, "?") {
+		authKey += "?ephemeral=false&preauthorized=true"
+	}
+	return authKey, []string{Tag}
 }
 
 type tsnetDevice struct{ s *tsnet.Server }
