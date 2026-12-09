@@ -105,12 +105,16 @@ func failure(res *http.Response, env envelope) *Error {
 	return e
 }
 
-// all reads every page of the list at path, which has no query yet.
+// all reads every page of the list at path, which may have a query already.
 func all[T any](ctx context.Context, a *API, path string) ([]T, error) {
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
 	var list []T
 	for page := 1; ; page++ {
 		var items []T
-		pages, err := a.call(ctx, http.MethodGet, fmt.Sprintf("%s?per_page=50&page=%d", path, page), nil, &items)
+		pages, err := a.call(ctx, http.MethodGet, fmt.Sprintf("%s%sper_page=50&page=%d", path, sep, page), nil, &items)
 		if err != nil {
 			return nil, err
 		}
@@ -227,6 +231,17 @@ func recordsOf(zone string) string {
 // Records lists every DNS record of the zone.
 func (a *API) Records(ctx context.Context, zone string) ([]Record, error) {
 	return all[Record](ctx, a, recordsOf(zone))
+}
+
+// RecordsNamed lists the zone's records for one name, such as shop.com or
+// *.example.com.
+func (a *API) RecordsNamed(ctx context.Context, zone, name string) ([]Record, error) {
+	return all[Record](ctx, a, recordsOf(zone)+"?name.exact="+url.QueryEscape(name))
+}
+
+// RecordsMarked lists the zone's records whose comment is exactly comment.
+func (a *API) RecordsMarked(ctx context.Context, zone, comment string) ([]Record, error) {
+	return all[Record](ctx, a, recordsOf(zone)+"?comment.exact="+url.QueryEscape(comment))
 }
 
 // CreateRecord adds r to the zone.
