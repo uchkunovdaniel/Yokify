@@ -236,9 +236,9 @@ func (p *Provider) Problem(name string) string {
 
 // Sync implements publish.Provider. There's nothing to set up: every name's
 // link is under the domain, and its certificate comes on the first visit.
-func (p *Provider) Sync(_ context.Context, names []string) map[string]publish.Link {
-	links := make(map[string]publish.Link, len(names))
-	for _, n := range names {
+func (p *Provider) Sync(_ context.Context, sites []publish.Site) map[string]publish.Link {
+	links := make(map[string]publish.Link, len(sites))
+	for _, n := range publish.Names(sites) {
 		links[n] = publish.Link{URL: "https://" + n + "." + p.settings.Domain}
 	}
 	return links

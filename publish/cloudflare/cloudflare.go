@@ -279,14 +279,14 @@ func (p *Provider) ensureWildcard(ctx context.Context, t Tunnel) error {
 // name to the tunnel, so each name gets its link, unless someone else's
 // record has it. Records Yōkify made that no longer serve anything are
 // deleted, on every zone the token sees; others' records are never touched.
-func (p *Provider) Sync(ctx context.Context, names []string) map[string]publish.Link {
+func (p *Provider) Sync(ctx context.Context, sites []publish.Site) map[string]publish.Link {
 	p.mu.Lock()
 	t, stopped := p.tunnel, p.stopped
 	p.mu.Unlock()
 	if stopped || t.ID == "" {
 		return map[string]publish.Link{}
 	}
-	links := p.nameLinks(ctx, names)
+	links := p.nameLinks(ctx, publish.Names(sites))
 	zones, err := p.api.Zones(ctx)
 	if err == nil {
 		err = p.cleanUp(ctx, zones, map[string]bool{"*." + p.settings.Zone: true})

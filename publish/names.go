@@ -5,6 +5,7 @@ package publish
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"regexp"
 	"strings"
@@ -42,4 +43,35 @@ func NameIn(host, base string) (string, bool) {
 		return "", false
 	}
 	return name, true
+}
+
+// Site is a public name and the addresses of its own it has besides
+// <name>.<base>, such as shop.com. Only some providers serve those.
+type Site struct {
+	Name  string
+	Hosts []string
+}
+
+// Names returns the sites' names, in order.
+func Names(sites []Site) []string {
+	names := make([]string, 0, len(sites))
+	for _, s := range sites {
+		names = append(names, s.Name)
+	}
+	return names
+}
+
+// CleanHost returns host as an address of its own, in lowercase and without
+// a final dot, or says why it can't be one.
+func CleanHost(host string) (string, error) {
+	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	labels := strings.Split(h, ".")
+	ok := len(h) <= 253 && len(labels) >= 2 && strings.Trim(labels[len(labels)-1], "0123456789") != ""
+	for _, l := range labels {
+		ok = ok && dnsLabel.MatchString(l)
+	}
+	if !ok {
+		return "", fmt.Errorf("%q isn't an address; use letters, digits, hyphens and dots, such as shop.com", host)
+	}
+	return h, nil
 }

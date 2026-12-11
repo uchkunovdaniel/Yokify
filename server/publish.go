@@ -98,9 +98,9 @@ func (s *Server) startPublishingWith(ctx context.Context, factory publish.Factor
 		log.Printf("public links: %v", err)
 		return
 	}
-	names, err := s.publicNames(ctx)
+	sites, err := s.publicSites(ctx)
 	if err == nil {
-		err = s.links.Apply(ctx, cfg, names)
+		err = s.links.Apply(ctx, cfg, sites)
 	}
 	if err != nil {
 		log.Printf("public links: %v", err)
@@ -122,14 +122,14 @@ func (s *Server) publishConfig(ctx context.Context) (publish.Config, error) {
 	return publish.Config{Provider: p.Provider, Dashboard: p.DashboardPublic, Settings: json.RawMessage(p.Settings)}, err
 }
 
-// publicNames returns the names of the functions marked public.
-func (s *Server) publicNames(ctx context.Context) ([]string, error) {
+// publicSites is the functions marked public, each with its own addresses.
+func (s *Server) publicSites(ctx context.Context) ([]publish.Site, error) {
 	fns, err := s.db.PublicFunctions(ctx)
-	names := make([]string, 0, len(fns))
+	sites := make([]publish.Site, 0, len(fns))
 	for _, f := range fns {
-		names = append(names, f.Name)
+		sites = append(sites, publish.Site{Name: f.Name, Hosts: f.Hostnames})
 	}
-	return names, err
+	return sites, err
 }
 
 // syncPublic brings the public links in line with the functions marked public.
@@ -137,12 +137,12 @@ func (s *Server) syncPublic(ctx context.Context) {
 	if s.links == nil {
 		return
 	}
-	names, err := s.publicNames(ctx)
+	sites, err := s.publicSites(ctx)
 	if err != nil {
 		log.Printf("public links: %v", err)
 		return
 	}
-	s.links.Sync(ctx, names)
+	s.links.Sync(ctx, sites)
 }
 
 // publicLink is a public function's link, or why it has none, or that it is
@@ -279,7 +279,7 @@ func (s *Server) PutPublish(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), status)
 		return
 	}
-	names, err := s.publicNames(r.Context())
+	sites, err := s.publicSites(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -290,7 +290,7 @@ func (s *Server) PutPublish(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := s.links.Apply(r.Context(), cfg, names); err != nil {
+	if err := s.links.Apply(r.Context(), cfg, sites); err != nil {
 		if err := s.db.SavePublish(r.Context(), previous); err != nil {
 			log.Printf("public links: put back the saved settings: %v", err)
 		}
