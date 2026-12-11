@@ -10,14 +10,16 @@ import (
 	"strings"
 
 	"Yokify/publish"
+	"Yokify/publish/cloudflare"
 	"Yokify/publish/domain"
 	"Yokify/publish/tailscale"
 	"Yokify/store"
 )
 
 // providerFor makes each provider from its settings in cfg, keeping
-// certificates and state under dir.
-func providerFor(dir string) publish.Factory {
+// certificates and state under dir, running containers on rt, and calling
+// Cloudflare's API at cloudflareAPI.
+func providerFor(dir string, rt cloudflare.Runtime, cloudflareAPI string) publish.Factory {
 	return func(cfg publish.Config) (publish.Provider, error) {
 		switch cfg.Provider {
 		case publish.StateOff:
@@ -28,6 +30,12 @@ func providerFor(dir string) publish.Factory {
 				return nil, err
 			}
 			return domain.New(s, dir)
+		case "cloudflare":
+			s, err := providerSettings[cloudflare.Settings](cfg.Settings, "cloudflare")
+			if err != nil {
+				return nil, err
+			}
+			return cloudflare.New(s, rt, cloudflareAPI)
 		case "tailscale":
 			s, err := providerSettings[tailscale.Settings](cfg.Settings, "tailscale")
 			if err != nil {
@@ -75,7 +83,7 @@ func withProviderSettings(raw json.RawMessage, key string, v any) (json.RawMessa
 // StartPublishing starts the saved public-link provider in the background.
 // dir is where providers keep certificates and state.
 func (s *Server) StartPublishing(ctx context.Context, dir string) {
-	s.startPublishingWith(ctx, providerFor(dir))
+	s.startPublishingWith(ctx, providerFor(dir, s.rt, s.cloudflareAPI))
 }
 
 func (s *Server) startPublishingWith(ctx context.Context, factory publish.Factory) {
@@ -149,14 +157,15 @@ func (s *Server) publicLink(name string, public bool) publish.Link {
 }
 
 type publishResponse struct {
-	Provider         string             `json:"provider"`
-	DashboardPublic  bool               `json:"dashboardPublic"`
-	Domain           *domain.Settings   `json:"domain,omitempty"`
-	Tailscale        *tailscaleResponse `json:"tailscale,omitempty"`
-	Status           publish.Status     `json:"status"`
-	DashboardURL     string             `json:"dashboardUrl,omitempty"`
-	DashboardError   string             `json:"dashboardError,omitempty"`
-	DashboardPending bool               `json:"dashboardPending,omitempty"`
+	Provider         string              `json:"provider"`
+	DashboardPublic  bool                `json:"dashboardPublic"`
+	Domain           *domain.Settings    `json:"domain,omitempty"`
+	Cloudflare       *cloudflareResponse `json:"cloudflare,omitempty"`
+	Tailscale        *tailscaleResponse  `json:"tailscale,omitempty"`
+	Status           publish.Status      `json:"status"`
+	DashboardURL     string              `json:"dashboardUrl,omitempty"`
+	DashboardError   string              `json:"dashboardError,omitempty"`
+	DashboardPending bool                `json:"dashboardPending,omitempty"`
 }
 
 // tailscaleResponse says whether an auth key is saved, never the key.
@@ -164,16 +173,35 @@ type tailscaleResponse struct {
 	HasAuthKey bool `json:"hasAuthKey"`
 }
 
+// cloudflareResponse is the saved Cloudflare settings, saying whether a token
+// is saved rather than the token.
+type cloudflareResponse struct {
+	HasToken  bool   `json:"hasToken"`
+	AccountID string `json:"accountId,omitempty"`
+	ZoneID    string `json:"zoneId,omitempty"`
+	Zone      string `json:"zone,omitempty"`
+}
+
 type publishRequest struct {
-	Provider        string            `json:"provider"`
-	DashboardPublic bool              `json:"dashboardPublic"`
-	Domain          *domain.Settings  `json:"domain"`
-	Tailscale       *tailscaleRequest `json:"tailscale"`
+	Provider        string             `json:"provider"`
+	DashboardPublic bool               `json:"dashboardPublic"`
+	Domain          *domain.Settings   `json:"domain"`
+	Cloudflare      *cloudflareRequest `json:"cloudflare"`
+	Tailscale       *tailscaleRequest  `json:"tailscale"`
 }
 
 // tailscaleRequest brings a new auth key; an empty one keeps the saved key.
 type tailscaleRequest struct {
 	AuthKey string `json:"authKey"`
+}
+
+// cloudflareRequest brings a token, empty to keep the saved one, and the
+// chosen domain, empty to keep the saved one.
+type cloudflareRequest struct {
+	Token     string `json:"token"`
+	AccountID string `json:"accountId"`
+	ZoneID    string `json:"zoneId"`
+	Zone      string `json:"zone"`
 }
 
 // GetPublish get-publish
@@ -189,12 +217,7 @@ func (s *Server) GetPublish(w http.ResponseWriter, r *http.Request) {
 	}
 	res := publishResponse{Provider: cfg.Provider, DashboardPublic: cfg.Dashboard,
 		Status: publish.Status{State: publish.StateOff}}
-	if d, err := providerSettings[domain.Settings](cfg.Settings, "domain"); err == nil && d.Domain != "" {
-		res.Domain = &d
-	}
-	if t, err := providerSettings[tailscale.Settings](cfg.Settings, "tailscale"); err == nil && t.AuthKey != "" {
-		res.Tailscale = &tailscaleResponse{HasAuthKey: true}
-	}
+	showSavedSettings(&res, cfg.Settings)
 	if s.links != nil {
 		res.Status = s.links.Status() // says why the dashboard has no link yet
 		if cfg.Dashboard && res.Status.State == publish.StateRunning {
@@ -205,12 +228,26 @@ func (s *Server) GetPublish(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, res, nil)
 }
 
+// showSavedSettings puts each provider's saved settings in res, without
+// their secrets.
+func showSavedSettings(res *publishResponse, raw json.RawMessage) {
+	if d, err := providerSettings[domain.Settings](raw, "domain"); err == nil && d.Domain != "" {
+		res.Domain = &d
+	}
+	if c, err := providerSettings[cloudflare.Settings](raw, "cloudflare"); err == nil && (c.Token != "" || c.ZoneID != "") {
+		res.Cloudflare = &cloudflareResponse{HasToken: c.Token != "", AccountID: c.AccountID, ZoneID: c.ZoneID, Zone: c.Zone}
+	}
+	if t, err := providerSettings[tailscale.Settings](raw, "tailscale"); err == nil && t.AuthKey != "" {
+		res.Tailscale = &tailscaleResponse{HasAuthKey: true}
+	}
+}
+
 // PutPublish put-publish
 // @Summary put-publish
 // @Description Saves how public links are served, then switches to it: the provider in use stops, and the new one
 // @Description starts in the background. Bad settings are refused, and then nothing changes.
 // @Tags Public links
-// @Param settings body publishRequest true "provider, dashboardPublic, and its settings; an empty tailscale.authKey keeps the saved one"
+// @Param settings body publishRequest true "provider, dashboardPublic, and its settings; an empty secret keeps the saved one"
 // @Router /api/publish [PUT]
 func (s *Server) PutPublish(w http.ResponseWriter, r *http.Request) {
 	req, err := readJSON[publishRequest](w, r)
@@ -257,9 +294,9 @@ func (s *Server) PutPublish(w http.ResponseWriter, r *http.Request) {
 // to answer with when req won't do.
 func (s *Server) publishRequestConfig(ctx context.Context, req publishRequest) (publish.Config, int, error) {
 	switch req.Provider {
-	case publish.StateOff, "domain", "tailscale":
+	case publish.StateOff, "domain", "cloudflare", "tailscale":
 	default:
-		return publish.Config{}, http.StatusBadRequest, errors.New("choose off, domain or tailscale")
+		return publish.Config{}, http.StatusBadRequest, errors.New("choose off, domain, cloudflare or tailscale")
 	}
 	cfg, err := s.publishConfig(ctx)
 	if err != nil {
@@ -278,6 +315,11 @@ func (s *Server) publishRequestConfig(ctx context.Context, req publishRequest) (
 	if key := tailscaleKey(req); key != "" {
 		t := tailscale.Settings{AuthKey: key}
 		if cfg.Settings, err = withProviderSettings(cfg.Settings, "tailscale", t); err != nil {
+			return cfg, http.StatusInternalServerError, err
+		}
+	}
+	if req.Cloudflare != nil {
+		if cfg.Settings, err = withCloudflare(cfg.Settings, *req.Cloudflare); err != nil {
 			return cfg, http.StatusInternalServerError, err
 		}
 	}
@@ -336,4 +378,69 @@ func (s *Server) PutFunctionPublic(w http.ResponseWriter, r *http.Request) {
 	s.syncPublic(r.Context())
 	l := s.publicLink(name, req.Public)
 	writeJSON(w, publicResponse{Public: req.Public, PublicURL: l.URL, PublicError: l.Error, PublicPending: l.Pending}, nil)
+}
+
+// withCloudflare is the saved settings with req's Cloudflare settings: a new
+// token if it brings one, and the chosen domain if it names one.
+func withCloudflare(raw json.RawMessage, req cloudflareRequest) (json.RawMessage, error) {
+	c, err := providerSettings[cloudflare.Settings](raw, "cloudflare")
+	if err != nil {
+		return nil, err
+	}
+	if token := strings.TrimSpace(req.Token); token != "" {
+		c.Token = token
+	}
+	if req.ZoneID != "" {
+		c.AccountID, c.ZoneID, c.Zone = req.AccountID, req.ZoneID, strings.ToLower(strings.TrimSpace(req.Zone))
+	}
+	return withProviderSettings(raw, "cloudflare", c)
+}
+
+type zonesRequest struct {
+	Token string `json:"token"`
+}
+
+type zoneResponse struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	AccountID string `json:"accountId"`
+}
+
+// PostCloudflareZones post-cloudflare-zones
+// @Summary post-cloudflare-zones
+// @Description The domains a Cloudflare API token can see, so Settings can offer them before saving. An empty
+// @Description token uses the saved one.
+// @Tags Public links
+// @Param token body zonesRequest true "token"
+// @Router /api/publish/cloudflare/zones [POST]
+func (s *Server) PostCloudflareZones(w http.ResponseWriter, r *http.Request) {
+	req, err := readJSON[zonesRequest](w, r)
+	if err != nil {
+		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	token := strings.TrimSpace(req.Token)
+	if token == "" {
+		cfg, err := s.publishConfig(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		saved, _ := providerSettings[cloudflare.Settings](cfg.Settings, "cloudflare")
+		token = saved.Token
+	}
+	if token == "" {
+		http.Error(w, "enter a Cloudflare API token", http.StatusBadRequest)
+		return
+	}
+	zones, err := cloudflare.NewAPI(s.cloudflareAPI, token).Zones(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	res := make([]zoneResponse, 0, len(zones))
+	for _, z := range zones {
+		res = append(res, zoneResponse{ID: z.ID, Name: z.Name, AccountID: z.Account.ID})
+	}
+	writeJSON(w, res, nil)
 }

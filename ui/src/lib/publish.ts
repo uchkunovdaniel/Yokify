@@ -2,7 +2,22 @@ import { api } from '#lib/api.js';
 
 type Fetch = typeof fetch;
 
-export type ProviderName = 'off' | 'domain' | 'tailscale';
+export type ProviderName = 'off' | 'domain' | 'cloudflare' | 'tailscale';
+
+/** The saved Cloudflare settings. The token itself is never sent back. */
+export interface CloudflareSettings {
+	hasToken: boolean;
+	accountId?: string;
+	zoneId?: string;
+	zone?: string;
+}
+
+/** A domain on Cloudflare that the token can see. */
+export interface Zone {
+	id: string;
+	name: string;
+	accountId: string;
+}
 
 export interface DomainSettings {
 	domain: string;
@@ -21,6 +36,7 @@ export interface PublishSettings {
 	provider: ProviderName;
 	dashboardPublic: boolean;
 	domain?: DomainSettings;
+	cloudflare?: CloudflareSettings;
 	tailscale?: { hasAuthKey: boolean }; // the key itself is never sent back
 	status: PublishStatus;
 	dashboardUrl?: string;
@@ -45,6 +61,7 @@ export function savePublish(
 		provider: ProviderName;
 		dashboardPublic: boolean;
 		domain?: DomainSettings;
+		cloudflare?: { token?: string; accountId: string; zoneId: string; zone: string };
 		tailscale?: { authKey: string };
 	}
 ) {
@@ -52,6 +69,15 @@ export function savePublish(
 		method: 'PUT',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(s)
+	});
+}
+
+/** The domains a Cloudflare token can see; an empty token asks with the saved one. */
+export function listZones(f: Fetch, token: string) {
+	return api<Zone[]>(f, '/publish/cloudflare/zones', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ token })
 	});
 }
 
