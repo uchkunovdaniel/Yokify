@@ -250,6 +250,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/functions/{name}/env", s.PutVariables)
 	mux.HandleFunc("PUT /api/functions/{name}/plan", s.PutPlan)
 	mux.HandleFunc("PUT /api/functions/{name}/public", s.PutFunctionPublic)
+	mux.HandleFunc("PUT /api/functions/{name}/hostnames", s.PutFunctionHostnames)
 	mux.HandleFunc("GET /api/publish", s.GetPublish)
 	mux.HandleFunc("PUT /api/publish", s.PutPublish)
 	mux.HandleFunc("POST /api/publish/cloudflare/zones", s.PostCloudflareZones)

@@ -419,6 +419,34 @@ const docTemplate = `{
                 "responses": {}
             }
         },
+        "/api/functions/{name}/hostnames": {
+            "put": {
+                "description": "Sets the addresses of its own a function has besides its default link, such as shop.com. Cloudflare\nTunnel serves them, on any domain its token can see. No two functions share an address, and none\ncan be the dashboard's link or another function's.",
+                "tags": [
+                    "Public links"
+                ],
+                "summary": "put-function-hostnames",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "function name",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "hostnames",
+                        "name": "hostnames",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/server.hostnamesRequest"
+                        }
+                    }
+                ],
+                "responses": {}
+            }
+        },
         "/api/functions/{name}/plan": {
             "put": {
                 "description": "Replaces the Yōkipack plan a folder or Git function is built with. It applies on its next deploy.",
@@ -972,6 +1000,17 @@ const docTemplate = `{
                 },
                 "secrets": {
                     "description": "the names in env whose values the API hides",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "server.hostnamesRequest": {
+            "type": "object",
+            "properties": {
+                "hostnames": {
                     "type": "array",
                     "items": {
                         "type": "string"

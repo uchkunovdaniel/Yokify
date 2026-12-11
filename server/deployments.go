@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"Yokify/podman"
+	"Yokify/publish"
 	"Yokify/store"
 )
 
@@ -170,10 +171,20 @@ type functionResponse struct {
 	PublicError   string `json:"publicError,omitempty"`   // why a public function has no working link
 	PublicPending bool   `json:"publicPending,omitempty"` // its link is on its way
 
+	Hostnames   []string           `json:"hostnames"`             // its own addresses, such as shop.com
+	PublicHosts []publish.HostLink `json:"publicHosts,omitempty"` // each own address's link or error, when public
+
 	// Where the function stands for a rollback. Only GET
 	// /api/functions/{name} fills these in.
 	Live       int64   `json:"live,omitempty"`       // the deployment running now
 	RollbackTo []int64 `json:"rollbackTo,omitempty"` // the deployments it can return to, newest first
+}
+
+// withPublic fills in f's public link and own addresses for fn.
+func (s *Server) withPublic(f *functionResponse, fn store.Function) {
+	l := s.publicLink(fn.Name, fn.Public)
+	f.Public, f.Hostnames = fn.Public, fn.Hostnames
+	f.PublicURL, f.PublicError, f.PublicPending, f.PublicHosts = l.URL, l.Error, l.Pending, l.Hosts
 }
 
 // GetFunctions get-functions
@@ -188,9 +199,8 @@ func (s *Server) GetFunctions(w http.ResponseWriter, r *http.Request) {
 	functions := make([]functionResponse, 0, len(list))
 	for _, fn := range list {
 		f := functionResponse{Name: fn.Name, Source: fn.Source, Settings: redactJSON(fn.Settings),
-			Requests24h: requestsOf(requests, fn.Name), Public: fn.Public}
-		l := s.publicLink(fn.Name, fn.Public)
-		f.PublicURL, f.PublicError, f.PublicPending = l.URL, l.Error, l.Pending
+			Requests24h: requestsOf(requests, fn.Name)}
+		s.withPublic(&f, fn)
 		functions = append(functions, f)
 	}
 	writeJSON(w, functions, err)
@@ -215,9 +225,7 @@ func (s *Server) GetFunction(w http.ResponseWriter, r *http.Request) {
 	}
 	response := functionResponse{Name: fn.Name, Source: fn.Source, Settings: redactJSON(fn.Settings),
 		Requests24h: requestsOf(s.requests24h(r.Context()), fn.Name)}
-	response.Public = fn.Public
-	l := s.publicLink(fn.Name, fn.Public)
-	response.PublicURL, response.PublicError, response.PublicPending = l.URL, l.Error, l.Pending
+	s.withPublic(&response, fn)
 	if choice, err := s.rollbackChoice(r.Context(), fn.Name); err != nil {
 		log.Printf("rollback choice of %s: %v", fn.Name, err)
 	} else {
