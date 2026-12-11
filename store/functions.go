@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -14,6 +15,8 @@ type Function struct {
 	Source   string // image, folder or git
 	Settings string // JSON, what the last deploy used
 	Public   bool   // whether it has a public link
+
+	Hostnames []string // its own addresses, such as shop.com; never nil
 }
 
 // SaveFunction returns the ID of the function with this name, creating it on
@@ -32,24 +35,56 @@ func (s *Store) SaveFunction(ctx context.Context, name, source, settings string)
 	return id, nil
 }
 
+// functionColumns are the columns scanFunction reads, in its order.
+const functionColumns = `id, name, source, settings, public, hostnames`
+
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+func scanFunction(row scanner) (Function, error) {
+	var f Function
+	var hosts string
+	if err := row.Scan(&f.ID, &f.Name, &f.Source, &f.Settings, &f.Public, &hosts); err != nil {
+		return f, err
+	}
+	if err := json.Unmarshal([]byte(hosts), &f.Hostnames); err != nil {
+		return f, fmt.Errorf("read the addresses of %s: %w", f.Name, err)
+	}
+	if f.Hostnames == nil {
+		f.Hostnames = []string{}
+	}
+	return f, nil
+}
+
 // ListFunctions returns every function, by name.
 func (s *Store) ListFunctions(ctx context.Context) ([]Function, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, source, settings, public FROM functions ORDER BY name`)
+	return s.functions(ctx, "", "list functions")
+}
+
+// PublicFunctions returns the functions with a public link, by name.
+func (s *Store) PublicFunctions(ctx context.Context) ([]Function, error) {
+	return s.functions(ctx, "WHERE public = 1", "list public functions")
+}
+
+// functions returns the functions where says, by name; what names the
+// work in errors.
+func (s *Store) functions(ctx context.Context, where, what string) ([]Function, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+functionColumns+` FROM functions `+where+` ORDER BY name`)
 	if err != nil {
-		return nil, fmt.Errorf("list functions: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	defer func() { _ = rows.Close() }()
-
 	var list []Function
 	for rows.Next() {
-		var f Function
-		if err := rows.Scan(&f.ID, &f.Name, &f.Source, &f.Settings, &f.Public); err != nil {
-			return nil, fmt.Errorf("list functions: %w", err)
+		f, err := scanFunction(rows)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", what, err)
 		}
 		list = append(list, f)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list functions: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	return list, nil
 }
@@ -77,10 +112,8 @@ func (s *Store) DeleteFunction(ctx context.Context, name string) (int64, error) 
 
 // GetFunction returns the function with this name, or ErrNotFound.
 func (s *Store) GetFunction(ctx context.Context, name string) (Function, error) {
-	var f Function
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, source, settings, public FROM functions WHERE name = ?`, name).
-		Scan(&f.ID, &f.Name, &f.Source, &f.Settings, &f.Public)
+	f, err := scanFunction(s.db.QueryRowContext(ctx,
+		`SELECT `+functionColumns+` FROM functions WHERE name = ?`, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return f, ErrNotFound
 	}
@@ -93,37 +126,32 @@ func (s *Store) GetFunction(ctx context.Context, name string) (Function, error) 
 // SetFunctionPublic gives the function a public link, or takes it away.
 // ErrNotFound if there is no such function.
 func (s *Store) SetFunctionPublic(ctx context.Context, name string, public bool) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE functions SET public = ? WHERE name = ?`, public, name)
+	return s.updateFunction(ctx, name, "public", public)
+}
+
+// SetFunctionHostnames replaces the function's own addresses. ErrNotFound if
+// there is no such function.
+func (s *Store) SetFunctionHostnames(ctx context.Context, name string, hosts []string) error {
+	b, err := json.Marshal(append([]string{}, hosts...)) // nil is saved as []
 	if err != nil {
-		return fmt.Errorf("set function %s public: %w", name, err)
+		return err
+	}
+	return s.updateFunction(ctx, name, "hostnames", string(b))
+}
+
+// updateFunction sets one column of the function with this name. column is
+// always a constant of this package, never input.
+func (s *Store) updateFunction(ctx context.Context, name, column string, value any) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE functions SET `+column+` = ? WHERE name = ?`, value, name)
+	if err != nil {
+		return fmt.Errorf("set %s of function %s: %w", column, name, err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("set function %s public: %w", name, err)
+		return fmt.Errorf("set %s of function %s: %w", column, name, err)
 	}
 	if n == 0 {
 		return ErrNotFound
 	}
 	return nil
-}
-
-// PublicFunctions returns the names of the functions with a public link, in order.
-func (s *Store) PublicFunctions(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT name FROM functions WHERE public = 1 ORDER BY name`)
-	if err != nil {
-		return nil, fmt.Errorf("list public functions: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var names []string
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			return nil, fmt.Errorf("list public functions: %w", err)
-		}
-		names = append(names, n)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list public functions: %w", err)
-	}
-	return names, nil
 }

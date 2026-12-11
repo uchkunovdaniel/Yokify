@@ -98,7 +98,7 @@ func (s *Server) startPublishingWith(ctx context.Context, factory publish.Factor
 		log.Printf("public links: %v", err)
 		return
 	}
-	names, err := s.db.PublicFunctions(ctx)
+	names, err := s.publicNames(ctx)
 	if err == nil {
 		err = s.links.Apply(ctx, cfg, names)
 	}
@@ -122,12 +122,22 @@ func (s *Server) publishConfig(ctx context.Context) (publish.Config, error) {
 	return publish.Config{Provider: p.Provider, Dashboard: p.DashboardPublic, Settings: json.RawMessage(p.Settings)}, err
 }
 
+// publicNames returns the names of the functions marked public.
+func (s *Server) publicNames(ctx context.Context) ([]string, error) {
+	fns, err := s.db.PublicFunctions(ctx)
+	names := make([]string, 0, len(fns))
+	for _, f := range fns {
+		names = append(names, f.Name)
+	}
+	return names, err
+}
+
 // syncPublic brings the public links in line with the functions marked public.
 func (s *Server) syncPublic(ctx context.Context) {
 	if s.links == nil {
 		return
 	}
-	names, err := s.db.PublicFunctions(ctx)
+	names, err := s.publicNames(ctx)
 	if err != nil {
 		log.Printf("public links: %v", err)
 		return
@@ -269,7 +279,7 @@ func (s *Server) PutPublish(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), status)
 		return
 	}
-	names, err := s.db.PublicFunctions(r.Context())
+	names, err := s.publicNames(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
