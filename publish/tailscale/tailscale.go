@@ -109,7 +109,8 @@ func (p *Provider) Start(_ context.Context, gw *publish.Gateway) error {
 // Sync implements publish.Provider: a device joins for each new name, in the
 // background, and the device of a name that went private disconnects. It
 // keeps its place on the tailnet, so the name gets the same link next time.
-func (p *Provider) Sync(_ context.Context, names []string) map[string]publish.Link {
+func (p *Provider) Sync(_ context.Context, sites []publish.Site) map[string]publish.Link {
+	names := publish.Names(sites)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	links := make(map[string]publish.Link, len(names))

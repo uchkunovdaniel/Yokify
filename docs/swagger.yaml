@@ -110,6 +110,13 @@ definitions:
           type: string
         type: array
     type: object
+  server.hostnamesRequest:
+    properties:
+      hostnames:
+        items:
+          type: string
+        type: array
+    type: object
   server.publicRequest:
     properties:
       public:
@@ -433,6 +440,28 @@ paths:
       summary: get-variable
       tags:
       - Server
+  /api/functions/{name}/hostnames:
+    put:
+      description: |-
+        Sets the addresses of its own a function has besides its default link, such as shop.com. Cloudflare
+        Tunnel serves them, on any domain its token can see. No two functions share an address, and none
+        can be the dashboard's link or another function's.
+      parameters:
+      - description: function name
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: hostnames
+        in: body
+        name: hostnames
+        required: true
+        schema:
+          $ref: '#/definitions/server.hostnamesRequest'
+      responses: {}
+      summary: put-function-hostnames
+      tags:
+      - Public links
   /api/functions/{name}/plan:
     put:
       description: Replaces the Yōkipack plan a folder or Git function is built with.

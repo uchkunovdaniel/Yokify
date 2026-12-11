@@ -487,8 +487,13 @@
 						</span>. No ports are opened.
 					</li>
 					<li>
-						Each public function gets a DNS record marked “Managed by Yōkify”. Records you made are
-						never changed: a function whose name is taken says so.
+						One DNS record, <span class="type-mono">*.{zone?.name ?? 'your domain'}</span>, sends
+						every function's link to the tunnel. It and the records for functions' own addresses are
+						marked “Managed by Yōkify”. Records you made are never changed: a function whose name is
+						taken says so.
+					</li>
+					<li>
+						For own addresses on other domains, give the token those domains too, or All zones.
 					</li>
 					<li>Choosing another way to serve links deletes the tunnel and Yōkify’s records.</li>
 				</ol>

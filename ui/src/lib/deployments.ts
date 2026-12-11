@@ -1,6 +1,7 @@
 import { api } from '#lib/api.js';
 import { ago } from '#lib/containers.js';
 import type { Deployment, LogLine, Plan } from '#lib/types.js';
+import type { HostLink } from '#lib/publish.js';
 
 /** A deployment as GET /api/deployments sends it. */
 export interface ApiDeployment {
@@ -85,6 +86,8 @@ export interface SavedFunction {
 	publicUrl?: string; // the link, once the provider has one
 	publicError?: string; // why a public function's link doesn't work
 	publicPending?: boolean; // the link is on its way, such as a device still joining
+	hostnames?: string[]; // its own addresses, such as shop.com
+	publicHosts?: HostLink[]; // each own address's link or error, while public
 	requests24h?: number | null; // its requests in the last 24 hours, null when they aren't counted
 }
 

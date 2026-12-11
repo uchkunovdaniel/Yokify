@@ -51,6 +51,19 @@ export interface PublicState {
 	publicPending?: boolean;
 }
 
+/** One of a function's own addresses, and its link or why it has none. */
+export interface HostLink {
+	host: string;
+	url?: string;
+	error?: string;
+}
+
+/** A function's own addresses, as PUT /api/functions/{name}/hostnames says. */
+export interface HostnamesState {
+	hostnames: string[];
+	publicHosts?: HostLink[];
+}
+
 export function getPublish(f: Fetch) {
 	return api<PublishSettings>(f, '/publish');
 }
@@ -86,6 +99,14 @@ export function setPublic(f: Fetch, name: string, pub: boolean) {
 		method: 'PUT',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ public: pub })
+	});
+}
+
+export function setHostnames(f: Fetch, name: string, hostnames: string[]) {
+	return api<HostnamesState>(f, `/functions/${encodeURIComponent(name)}/hostnames`, {
+		method: 'PUT',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ hostnames })
 	});
 }
 

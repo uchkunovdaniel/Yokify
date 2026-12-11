@@ -17,6 +17,7 @@
 	import LogView from '#lib/components/log-view.svelte';
 	import BuildSettings from '#lib/components/build-settings.svelte';
 	import EnvEditor from '#lib/components/env-editor.svelte';
+	import OwnAddresses from '#lib/components/own-addresses.svelte';
 	import { type LogLine, type Plan } from '#lib/types.js';
 	import { goto, invalidate } from '$app/navigation';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
@@ -129,7 +130,8 @@
 		on: data.saved?.public ?? false,
 		url: data.saved?.publicUrl ?? '',
 		error: data.saved?.publicError ?? '',
-		pending: data.saved?.publicPending ?? false
+		pending: data.saved?.publicPending ?? false,
+		hosts: (data.saved?.publicHosts ?? []).filter((h) => h.url)
 	});
 	// The switch's own position: it follows the saved flag, and goes back when
 	// a change fails.
@@ -413,15 +415,19 @@
 							</a>{:else}—{/if}
 					</dd>
 					<dt class="text-muted-foreground">Public link</dt>
-					<dd class="type-mono">
-						{#if pub.on && pub.url}<a
-								target="_blank"
-								rel="noreferrer"
-								href={pub.url}
-								class="text-teal underline-offset-4 hover:underline"
-							>
-								{pub.url}
-							</a>{:else}—{/if}
+					<dd class="type-mono flex flex-col">
+						{#if pub.on && (pub.url || pub.hosts.length)}
+							{#each [...pub.hosts.map((h) => h.url ?? ''), pub.url].filter(Boolean) as url (url)}
+								<a
+									target="_blank"
+									rel="noreferrer"
+									href={url}
+									class="text-teal underline-offset-4 hover:underline"
+								>
+									{url}
+								</a>
+							{/each}
+						{:else}—{/if}
 					</dd>
 					<dt class="text-muted-foreground">Requests · 24 h</dt>
 					<dd class="tabular">{fn.requests24h?.toLocaleString('en-US') ?? '—'}</dd>
@@ -465,6 +471,16 @@
 						disabled={!!publicBlocked || switchingPublic}
 					/>
 				</div>
+
+				{#if fn && data.saved}
+					<Separator class="my-3" />
+					<OwnAddresses
+						name={fn.name}
+						saved={data.saved.hostnames ?? []}
+						links={pub.on ? (data.saved.publicHosts ?? []) : []}
+						cloudflare={data.publish?.provider === 'cloudflare'}
+					/>
+				{/if}
 
 				<Separator class="my-3" />
 

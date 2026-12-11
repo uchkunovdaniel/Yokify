@@ -14,9 +14,10 @@ type Provider interface {
 	// Start gets ready to serve gw. It may take a while, such as to reach an
 	// outside service.
 	Start(ctx context.Context, gw *Gateway) error
-	// Sync makes exactly these names reachable, and returns each one's link
-	// or why it has none.
-	Sync(ctx context.Context, names []string) map[string]Link
+	// Sync makes exactly these sites reachable, and returns each name's link
+	// or why it has none. Providers that don't serve a site's own hosts
+	// ignore them.
+	Sync(ctx context.Context, sites []Site) map[string]Link
 	// Stop takes every link down. It is safe to call twice, and while Start
 	// is still running.
 	Stop(ctx context.Context) error
@@ -43,9 +44,18 @@ type Retirer interface {
 
 // Link is a name's public address, or why it has none.
 type Link struct {
-	URL     string `json:"url,omitempty"`
-	Error   string `json:"error,omitempty"`
-	Pending bool   `json:"pending,omitempty"` // on its way, such as a device still joining
+	URL     string     `json:"url,omitempty"`
+	Error   string     `json:"error,omitempty"`
+	Pending bool       `json:"pending,omitempty"` // on its way, such as a device still joining
+	Hosts   []HostLink `json:"hosts,omitempty"`   // the name's own addresses, when the provider serves them
+}
+
+// HostLink is one of a name's own addresses, such as shop.com, and its link
+// or why it has none.
+type HostLink struct {
+	Host  string `json:"host"`
+	URL   string `json:"url,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // Linker is a provider whose links settle after Sync returns, such as one
@@ -87,14 +97,14 @@ type Manager struct {
 	stopTimeout  time.Duration // how long a provider being switched away from has to stop
 
 	applying sync.Mutex // one Apply or Close at a time
-	syncing  sync.Mutex // one provider Sync at a time, so the newest names win; Apply and Close hold it to stop a provider
+	syncing  sync.Mutex // one provider Sync at a time, so the newest sites win; Apply and Close hold it to stop a provider
 
 	mu     sync.Mutex
 	gen    int // counts Applies, so a provider that was switched away from is ignored
 	p      Provider
 	name   string // the provider in use, as Config names it
 	status Status
-	names  []string // the public functions
+	sites  []Site // the public functions, with their own hosts
 	dash   bool
 	links  map[string]Link
 
@@ -108,9 +118,9 @@ func NewManager(gw *Gateway, f Factory) *Manager {
 }
 
 // Apply switches to cfg: it stops the provider in use, then starts the new
-// one in the background and syncs it with names. It fails only when cfg's
+// one in the background and syncs it with sites. It fails only when cfg's
 // settings won't do, and then changes nothing.
-func (m *Manager) Apply(ctx context.Context, cfg Config, names []string) error {
+func (m *Manager) Apply(ctx context.Context, cfg Config, sites []Site) error {
 	p, err := m.factory(cfg)
 	if err != nil {
 		return err
@@ -124,7 +134,7 @@ func (m *Manager) Apply(ctx context.Context, cfg Config, names []string) error {
 	m.name = cfg.Provider
 	m.gen++
 	gen := m.gen
-	m.p, m.names, m.dash, m.links = p, slices.Clone(names), cfg.Dashboard, map[string]Link{}
+	m.p, m.sites, m.dash, m.links = p, slices.Clone(sites), cfg.Dashboard, map[string]Link{}
 	m.status, m.startCancel = Status{State: StateOff}, nil
 	var startCtx context.Context
 	if p != nil {
@@ -132,7 +142,7 @@ func (m *Manager) Apply(ctx context.Context, cfg Config, names []string) error {
 		startCtx, m.startCancel = context.WithTimeout(context.Background(), m.startTimeout)
 	}
 	cancelStart := m.startCancel
-	m.gw.SetNames(m.allNames())
+	m.gw.SetNames(Names(m.allSites()))
 	m.mu.Unlock()
 	if cancelOld != nil {
 		cancelOld()
@@ -191,11 +201,11 @@ func (m *Manager) retire(ctx context.Context, p Provider) {
 	}
 }
 
-// Sync makes exactly names, the public functions, reachable.
-func (m *Manager) Sync(ctx context.Context, names []string) {
+// Sync makes exactly sites, the public functions, reachable.
+func (m *Manager) Sync(ctx context.Context, sites []Site) {
 	m.mu.Lock()
-	m.names = slices.Clone(names)
-	m.gw.SetNames(m.allNames())
+	m.sites = slices.Clone(sites)
+	m.gw.SetNames(Names(m.allSites()))
 	p, gen, running := m.p, m.gen, m.status.State == StateRunning
 	m.mu.Unlock()
 	if running {
@@ -203,12 +213,12 @@ func (m *Manager) Sync(ctx context.Context, names []string) {
 	}
 }
 
-// syncProvider gives p the newest names, unless another provider took over.
+// syncProvider gives p the newest sites, unless another provider took over.
 func (m *Manager) syncProvider(ctx context.Context, gen int, p Provider) {
 	m.syncing.Lock()
 	defer m.syncing.Unlock()
 	m.mu.Lock()
-	all, current := m.allNames(), gen == m.gen
+	all, current := m.allSites(), gen == m.gen
 	m.mu.Unlock()
 	if !current {
 		return
@@ -221,12 +231,12 @@ func (m *Manager) syncProvider(ctx context.Context, gen int, p Provider) {
 	m.mu.Unlock()
 }
 
-// allNames is the public functions, and the dashboard when published. The
+// allSites is the public functions, and the dashboard when published. The
 // caller holds mu.
-func (m *Manager) allNames() []string {
-	all := slices.Clone(m.names)
+func (m *Manager) allSites() []Site {
+	all := slices.Clone(m.sites)
 	if m.dash {
-		all = append(all, Dashboard)
+		all = append(all, Site{Name: Dashboard})
 	}
 	return all
 }
@@ -249,6 +259,7 @@ func (m *Manager) Link(name string) (Link, bool) {
 	}
 	if lk, isLinker := p.(Linker); isLinker {
 		if live, ok := lk.Link(name); ok {
+			live.Hosts = l.Hosts
 			l = live
 		}
 	}
