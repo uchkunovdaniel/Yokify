@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +57,9 @@ type Provider struct {
 	mu      sync.Mutex
 	srv     *http.Server
 	tunnel  Tunnel
+	port    int               // the gateway's port, which the ingress points at
+	routed  []string          // the own hosts the ingress has rules for, sorted
+	owners  map[string]string // each own host → the name it belongs to
 	stopped bool
 }
 
@@ -136,21 +141,46 @@ func (p *Provider) prepareTunnel(ctx context.Context, port int) (Tunnel, error) 
 	if err != nil {
 		return t, err
 	}
+	if err := p.api.SetIngress(ctx, s.AccountID, t.ID, p.ingress(port, nil)); err != nil {
+		return t, err
+	}
+	p.mu.Lock()
+	p.tunnel, p.port, p.routed = t, port, nil
+	p.mu.Unlock()
+	return t, nil
+}
+
+// ingress is the tunnel's routing: each own host, then every name under the
+// zone, to the gateway on port; anything else gets a 404.
+func (p *Provider) ingress(port int, hosts []string) []Ingress {
 	host := "host.containers.internal" // the host, as Podman's VM sees it
 	if p.hostNet {
 		host = "127.0.0.1"
 	}
-	rules := []Ingress{
-		{Hostname: "*." + s.Zone, Service: fmt.Sprintf("http://%s:%d", host, port)},
-		{Service: "http_status:404"},
+	service := fmt.Sprintf("http://%s:%d", host, port)
+	rules := make([]Ingress, 0, len(hosts)+2)
+	for _, h := range hosts {
+		rules = append(rules, Ingress{Hostname: h, Service: service})
 	}
-	if err := p.api.SetIngress(ctx, s.AccountID, t.ID, rules); err != nil {
-		return t, err
+	return append(rules, Ingress{Hostname: "*." + p.settings.Zone, Service: service}, Ingress{Service: "http_status:404"})
+}
+
+// routeHosts gives each own host a rule in the tunnel's ingress, when the
+// hosts changed.
+func (p *Provider) routeHosts(ctx context.Context, t Tunnel, hosts []string) error {
+	p.mu.Lock()
+	same, port := slices.Equal(p.routed, hosts), p.port
+	p.mu.Unlock()
+	if same {
+		return nil
+	}
+	if err := p.api.SetIngress(ctx, p.settings.AccountID, t.ID, p.ingress(port, hosts)); err != nil {
+		return err
 	}
 	p.mu.Lock()
-	p.tunnel = t
+	p.routed = slices.Clone(hosts)
 	p.mu.Unlock()
-	return t, nil
+	return nil
 }
 
 // runConnector replaces the cloudflared container with one that runs t.
@@ -203,13 +233,30 @@ func (p *Provider) waitHealthy(ctx context.Context, t Tunnel) error {
 // handler sends visitors to the gateway by the name they ask for.
 func (p *Provider) handler(gw *publish.Gateway) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		name, ok := publish.NameIn(r.Host, p.settings.Zone)
+		name, ok := p.nameFor(r.Host)
 		if !ok {
 			http.NotFound(w, r)
 			return
 		}
 		gw.Serve(w, r, name, publish.Visit{Client: visitor(r), HTTPS: true})
 	})
+}
+
+// nameFor is the name a request's host asks for: the name an own host
+// belongs to, or else the name under the zone.
+func (p *Provider) nameFor(host string) (string, bool) {
+	h := host
+	if hostOnly, _, err := net.SplitHostPort(h); err == nil {
+		h = hostOnly
+	}
+	h = strings.TrimSuffix(strings.ToLower(h), ".")
+	p.mu.Lock()
+	name, ok := p.owners[h]
+	p.mu.Unlock()
+	if ok {
+		return name, true
+	}
+	return publish.NameIn(host, p.settings.Zone)
 }
 
 // visitor is the address Cloudflare says the visitor has. The header can be
@@ -277,8 +324,9 @@ func (p *Provider) ensureWildcard(ctx context.Context, t Tunnel) error {
 
 // Sync implements publish.Provider: the wildcard record already sends every
 // name to the tunnel, so each name gets its link, unless someone else's
-// record has it. Records Yōkify made that no longer serve anything are
-// deleted, on every zone the token sees; others' records are never touched.
+// record has it. Each own host gets a record on its zone and a route in the
+// tunnel. Records Yōkify made that no longer serve anything are deleted, on
+// every zone the token sees; others' records are never touched.
 func (p *Provider) Sync(ctx context.Context, sites []publish.Site) map[string]publish.Link {
 	p.mu.Lock()
 	t, stopped := p.tunnel, p.stopped
@@ -286,15 +334,107 @@ func (p *Provider) Sync(ctx context.Context, sites []publish.Site) map[string]pu
 	if stopped || t.ID == "" {
 		return map[string]publish.Link{}
 	}
+	owners := ownHosts(sites)
+	p.mu.Lock()
+	p.owners = owners
+	p.mu.Unlock()
 	links := p.nameLinks(ctx, publish.Names(sites))
+	hosts := slices.Sorted(maps.Keys(owners))
+	keep := map[string]bool{"*." + p.settings.Zone: true}
 	zones, err := p.api.Zones(ctx)
 	if err == nil {
-		err = p.cleanUp(ctx, zones, map[string]bool{"*." + p.settings.Zone: true})
+		err = p.routeHosts(ctx, t, hosts)
+	}
+	hostLinks := make(map[string]publish.HostLink, len(hosts))
+	for _, h := range hosts {
+		keep[h] = true
+		if err != nil {
+			hostLinks[h] = publish.HostLink{Host: h, Error: err.Error()}
+			continue
+		}
+		hostLinks[h] = p.ensureHost(ctx, h, zones, t)
+	}
+	if err == nil {
+		err = p.cleanUp(ctx, zones, keep)
 	}
 	if err != nil {
-		log.Printf("public links: clean up: %v", err)
+		log.Printf("public links: %v", err)
 	}
+	withHosts(links, sites, owners, hostLinks)
 	return links
+}
+
+// ownHosts maps each site's own hosts to the site's name. The first site to
+// name a host keeps it.
+func ownHosts(sites []publish.Site) map[string]string {
+	owners := map[string]string{}
+	for _, s := range sites {
+		for _, h := range s.Hosts {
+			if _, taken := owners[h]; !taken {
+				owners[h] = s.Name
+			}
+		}
+	}
+	return owners
+}
+
+// withHosts adds each site's own hosts' links to its link, in the site's
+// order.
+func withHosts(links map[string]publish.Link, sites []publish.Site, owners map[string]string,
+	hostLinks map[string]publish.HostLink,
+) {
+	for _, s := range sites {
+		l := links[s.Name]
+		for _, h := range s.Hosts {
+			if owners[h] == s.Name {
+				l.Hosts = append(l.Hosts, hostLinks[h])
+			}
+		}
+		links[s.Name] = l
+	}
+}
+
+// zoneFor is the longest of zones that is host, or that host ends with
+// after a dot.
+func zoneFor(host string, zones []Zone) (Zone, bool) {
+	var best Zone
+	for _, z := range zones {
+		if (host == z.Name || strings.HasSuffix(host, "."+z.Name)) && len(z.Name) > len(best.Name) {
+			best = z
+		}
+	}
+	return best, best.ID != ""
+}
+
+// ensureHost gives host a record that points at t, unless the token can't
+// reach its zone, a certificate can't cover it, or someone else's record has
+// it, and returns its link.
+func (p *Provider) ensureHost(ctx context.Context, host string, zones []Zone, t Tunnel) publish.HostLink {
+	fail := func(msg string) publish.HostLink { return publish.HostLink{Host: host, Error: msg} }
+	z, ok := zoneFor(host, zones)
+	if !ok {
+		return fail("The token can't see " + host + ". Give it Zone · Zone · Read and Zone · DNS · Edit for " +
+			"that domain, or All zones.")
+	}
+	if below := strings.TrimSuffix(strings.TrimSuffix(host, z.Name), "."); strings.Contains(below, ".") {
+		return fail("Cloudflare's free certificate covers only one level below " + z.Name + ", so " + host +
+			" would get certificate errors.")
+	}
+	rs, err := p.api.RecordsNamed(ctx, z.ID, host)
+	if err != nil {
+		return fail(err.Error())
+	}
+	ours, theirs := byMark(rs)
+	if len(theirs) > 0 {
+		return fail(host + " already has a DNS record.")
+	}
+	if !pointsAt(ours, t) {
+		p.deleteAll(ctx, z.ID, ours) // they point at a tunnel that's gone
+		if err := p.api.CreateRecord(ctx, z.ID, cname(host, t)); err != nil {
+			return fail(err.Error())
+		}
+	}
+	return publish.HostLink{Host: host, URL: "https://" + host}
 }
 
 // nameLinks is each name's link under the zone, or why it has none.
