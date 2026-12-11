@@ -1,6 +1,6 @@
 // Package cloudflare serves public links through a Cloudflare Tunnel: a
 // cloudflared container connects out to Cloudflare, so no port is opened,
-// and each public function gets a DNS record such as web.example.com.
+// and one wildcard DNS record sends every name under the domain to it.
 package cloudflare
 
 import (

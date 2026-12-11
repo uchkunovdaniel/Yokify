@@ -44,7 +44,7 @@ type Runtime interface {
 	RemoveContainer(ctx context.Context, container string, force bool) error
 }
 
-// Provider runs one tunnel, and a DNS record for each public name.
+// Provider runs one tunnel, and the DNS records that send visitors to it.
 type Provider struct {
 	settings Settings
 	api      *API
@@ -98,6 +98,9 @@ func (p *Provider) Start(ctx context.Context, gw *publish.Gateway) error {
 	go serve(srv, ln)
 	t, err := p.prepareTunnel(ctx, ln.Addr().(*net.TCPAddr).Port)
 	if err != nil {
+		return err
+	}
+	if err := p.ensureWildcard(ctx, t); err != nil {
 		return err
 	}
 	if err := p.runConnector(ctx, t); err != nil {
@@ -219,78 +222,135 @@ func visitor(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-// Sync implements publish.Provider: each name gets a proxied CNAME to the
-// tunnel, and Yōkify's records for names no longer public are deleted.
-// Records Yōkify didn't make are never touched.
-func (p *Provider) Sync(ctx context.Context, names []string) map[string]publish.Link {
-	links := make(map[string]publish.Link, len(names))
-	p.mu.Lock()
-	t, stopped := p.tunnel, p.stopped
-	p.mu.Unlock()
-	if stopped || t.ID == "" {
-		return links
-	}
-	all, err := p.api.Records(ctx, p.settings.ZoneID)
-	if err != nil {
-		for _, n := range names {
-			links[n] = publish.Link{Error: err.Error()}
-		}
-		return links
-	}
-	ours, theirs := p.split(all)
-	want := make(map[string]bool, len(names))
-	for _, n := range names {
-		want[n] = true
-		links[n] = p.ensure(ctx, n, ours[n], theirs[n], t.ID+".cfargotunnel.com")
-	}
-	for n, rs := range ours {
-		if !want[n] {
-			p.deleteAll(ctx, rs)
-		}
-	}
-	return links
+// target is where Yōkify's records point: the tunnel.
+func target(t Tunnel) string {
+	return t.ID + ".cfargotunnel.com"
 }
 
-// split sorts the zone's records for names directly under it: the ones
-// Yōkify made, and everyone else's.
-func (p *Provider) split(all []Record) (ours, theirs map[string][]Record) {
-	ours, theirs = map[string][]Record{}, map[string][]Record{}
-	for _, r := range all {
-		name, ok := publish.NameIn(r.Name, p.settings.Zone)
-		switch {
-		case !ok:
-		case r.Comment == Comment && r.Type == "CNAME":
-			ours[name] = append(ours[name], r)
-		default:
-			theirs[name] = append(theirs[name], r)
+// cname is Yōkify's record that sends name to the tunnel.
+func cname(name string, t Tunnel) Record {
+	return Record{Type: "CNAME", Name: name, Content: target(t), Proxied: true, TTL: 1, Comment: Comment}
+}
+
+// byMark sorts records into the ones Yōkify made and everyone else's.
+func byMark(rs []Record) (ours, theirs []Record) {
+	for _, r := range rs {
+		if r.Comment == Comment && r.Type == "CNAME" {
+			ours = append(ours, r)
+		} else {
+			theirs = append(theirs, r)
 		}
 	}
 	return ours, theirs
 }
 
-// ensure gives name a record that points at target, unless someone else's
-// record has the name, and returns its link.
-func (p *Provider) ensure(ctx context.Context, name string, ours, theirs []Record, target string) publish.Link {
-	host := name + "." + p.settings.Zone
-	if len(theirs) > 0 {
-		return publish.Link{Error: host + " already has a DNS record."}
-	}
-	for _, r := range ours {
-		if r.Content == target && r.Proxied {
-			return publish.Link{URL: "https://" + host}
+// pointsAt reports whether one of rs already sends its name to t.
+func pointsAt(rs []Record, t Tunnel) bool {
+	for _, r := range rs {
+		if r.Content == target(t) && r.Proxied {
+			return true
 		}
 	}
-	p.deleteAll(ctx, ours) // they point at a tunnel that's gone
-	rec := Record{Type: "CNAME", Name: host, Content: target, Proxied: true, TTL: 1, Comment: Comment}
-	if err := p.api.CreateRecord(ctx, p.settings.ZoneID, rec); err != nil {
-		return publish.Link{Error: err.Error()}
-	}
-	return publish.Link{URL: "https://" + host}
+	return false
 }
 
-func (p *Provider) deleteAll(ctx context.Context, rs []Record) {
+// ensureWildcard gives every name under the zone a record that points at t.
+// A function's link then works the moment it goes public: there is no record
+// to wait for, so no lookup can be cached as "no such name" first.
+func (p *Provider) ensureWildcard(ctx context.Context, t Tunnel) error {
+	s := p.settings
+	name := "*." + s.Zone
+	rs, err := p.api.RecordsNamed(ctx, s.ZoneID, name)
+	if err != nil {
+		return err
+	}
+	ours, theirs := byMark(rs)
+	if len(theirs) > 0 {
+		return fmt.Errorf("%s already has a * record; remove it or pick another domain", s.Zone)
+	}
+	if pointsAt(ours, t) {
+		return nil
+	}
+	p.deleteAll(ctx, s.ZoneID, ours) // they point at a tunnel that's gone
+	return p.api.CreateRecord(ctx, s.ZoneID, cname(name, t))
+}
+
+// Sync implements publish.Provider: the wildcard record already sends every
+// name to the tunnel, so each name gets its link, unless someone else's
+// record has it. Records Yōkify made that no longer serve anything are
+// deleted, on every zone the token sees; others' records are never touched.
+func (p *Provider) Sync(ctx context.Context, names []string) map[string]publish.Link {
+	p.mu.Lock()
+	t, stopped := p.tunnel, p.stopped
+	p.mu.Unlock()
+	if stopped || t.ID == "" {
+		return map[string]publish.Link{}
+	}
+	links := p.nameLinks(ctx, names)
+	zones, err := p.api.Zones(ctx)
+	if err == nil {
+		err = p.cleanUp(ctx, zones, map[string]bool{"*." + p.settings.Zone: true})
+	}
+	if err != nil {
+		log.Printf("public links: clean up: %v", err)
+	}
+	return links
+}
+
+// nameLinks is each name's link under the zone, or why it has none.
+func (p *Provider) nameLinks(ctx context.Context, names []string) map[string]publish.Link {
+	links := make(map[string]publish.Link, len(names))
+	taken, err := p.takenNames(ctx)
+	for _, n := range names {
+		host := n + "." + p.settings.Zone
+		switch {
+		case err != nil:
+			links[n] = publish.Link{Error: err.Error()}
+		case taken[n]:
+			links[n] = publish.Link{Error: host + " already has a DNS record."}
+		default:
+			links[n] = publish.Link{URL: "https://" + host}
+		}
+	}
+	return links
+}
+
+// takenNames is the names directly under the zone that have someone else's
+// record, which wins over the wildcard.
+func (p *Provider) takenNames(ctx context.Context) (map[string]bool, error) {
+	rs, err := p.api.Records(ctx, p.settings.ZoneID)
+	if err != nil {
+		return nil, err
+	}
+	taken := map[string]bool{}
 	for _, r := range rs {
-		if err := p.api.DeleteRecord(ctx, p.settings.ZoneID, r.ID); err != nil {
+		if name, ok := publish.NameIn(r.Name, p.settings.Zone); ok && r.Comment != Comment {
+			taken[name] = true
+		}
+	}
+	return taken, nil
+}
+
+// cleanUp deletes Yōkify's records on every one of zones, except those for
+// the names in keep.
+func (p *Provider) cleanUp(ctx context.Context, zones []Zone, keep map[string]bool) error {
+	for _, z := range zones {
+		rs, err := p.api.RecordsMarked(ctx, z.ID, Comment)
+		if err != nil {
+			return err
+		}
+		for _, r := range rs {
+			if !keep[r.Name] {
+				p.deleteAll(ctx, z.ID, []Record{r})
+			}
+		}
+	}
+	return nil
+}
+
+func (p *Provider) deleteAll(ctx context.Context, zone string, rs []Record) {
+	for _, r := range rs {
+		if err := p.api.DeleteRecord(ctx, zone, r.ID); err != nil {
 			log.Printf("public links: %v", err)
 		}
 	}
@@ -312,16 +372,15 @@ func (p *Provider) Stop(ctx context.Context) error {
 }
 
 // Retire implements publish.Retirer: when Yōkify switches to another
-// provider, Yōkify's DNS records and its tunnel are deleted.
+// provider, Yōkify's DNS records on every zone and its tunnel are deleted.
 func (p *Provider) Retire(ctx context.Context) error {
 	s := p.settings
-	all, err := p.api.Records(ctx, s.ZoneID)
+	zones, err := p.api.Zones(ctx)
 	if err != nil {
 		return err
 	}
-	ours, _ := p.split(all)
-	for _, rs := range ours {
-		p.deleteAll(ctx, rs)
+	if err := p.cleanUp(ctx, zones, nil); err != nil {
+		return err
 	}
 	t, ok, err := p.api.FindTunnel(ctx, s.AccountID, tunnelName(s.Zone))
 	if err != nil || !ok {
